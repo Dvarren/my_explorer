@@ -1,5 +1,7 @@
+import json
 import os
 import shutil
+import uuid
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Header, UploadFile, File, Query
 from fastapi.responses import FileResponse
@@ -9,6 +11,9 @@ import uvicorn
 BASE = Path(__file__).resolve().parent
 STORAGE = BASE / "storage"
 STORAGE.mkdir(exist_ok=True)
+TRASH = STORAGE / ".trash"
+TRASH.mkdir(exist_ok=True)
+TRASH_INDEX = TRASH / "index.json"
 TOKEN_FILE = BASE / "token.txt"
 
 
@@ -30,14 +35,54 @@ def check(auth: str) -> None:
 
 
 def safe(path: str) -> Path:
-    p = (STORAGE / path.lstrip("/")).resolve()
-    if not str(p).startswith(str(STORAGE.resolve())):
+    value = str(path or "").replace("\\", "/").strip("/")
+    p = (STORAGE / value).resolve()
+    try:
+        p.relative_to(STORAGE.resolve())
+    except ValueError:
         raise HTTPException(status_code=400, detail="Bad path")
     return p
 
 
+def clean_name(name: str) -> str:
+    name = str(name or "").strip()
+    if not name or name in {".", ".."} or Path(name).name != name or any(c in name for c in '<>:"/\\|?*'):
+        raise HTTPException(status_code=400, detail="Bad name")
+    return name
+
+
+def read_index():
+    try:
+        data = json.loads(TRASH_INDEX.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_index(data):
+    TRASH_INDEX.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 class NewFolder(BaseModel):
     path: str
+
+
+class RenameBody(BaseModel):
+    path: str
+    name: str
+
+
+class MoveBody(BaseModel):
+    path: str
+    destination: str = ""
+
+
+class TrashBody(BaseModel):
+    path: str
+
+
+class TrashItem(BaseModel):
+    id: str
 
 
 @app.get("/api/status")
@@ -53,11 +98,9 @@ def list_dir(path: str = Query(""), x_auth_token: str = Header("")):
         raise HTTPException(404, "Not a directory")
     items = []
     for child in sorted(p.iterdir(), key=lambda c: (not c.is_dir(), c.name.lower())):
-        items.append({
-            "name": child.name,
-            "is_dir": child.is_dir(),
-            "size": 0 if child.is_dir() else child.stat().st_size,
-        })
+        if child.name == ".trash":
+            continue
+        items.append({"name": child.name, "is_dir": child.is_dir(), "size": 0 if child.is_dir() else child.stat().st_size})
     return {"items": items, "path": path}
 
 
@@ -75,10 +118,11 @@ def upload(path: str = Query(""), file: UploadFile = File(...), x_auth_token: st
     check(x_auth_token)
     target_dir = safe(path)
     target_dir.mkdir(parents=True, exist_ok=True)
-    dest = safe(str(Path(path) / file.filename))
+    filename = clean_name(Path(file.filename or "").name)
+    dest = safe(str(Path(path) / filename))
     with open(dest, "wb") as f:
         shutil.copyfileobj(file.file, f)
-    return {"ok": True, "name": file.filename}
+    return {"ok": True, "name": filename}
 
 
 @app.post("/api/mkdir")
@@ -88,16 +132,130 @@ def mkdir(body: NewFolder, x_auth_token: str = Header("")):
     return {"ok": True}
 
 
+@app.post("/api/rename")
+def rename(body: RenameBody, x_auth_token: str = Header("")):
+    check(x_auth_token)
+    source = safe(body.path)
+    if not source.exists() or source == STORAGE:
+        raise HTTPException(404, "Not found")
+    target = source.parent / clean_name(body.name)
+    if target.exists():
+        raise HTTPException(409, "Target already exists")
+    source.rename(target)
+    return {"ok": True, "name": target.name}
+
+
+@app.post("/api/move")
+def move(body: MoveBody, x_auth_token: str = Header("")):
+    check(x_auth_token)
+    source = safe(body.path)
+    destination = safe(body.destination)
+    if not source.exists() or source == STORAGE:
+        raise HTTPException(404, "Not found")
+    if not destination.is_dir():
+        raise HTTPException(404, "Destination is not a directory")
+    if source.is_dir():
+        try:
+            destination.relative_to(source)
+            raise HTTPException(400, "Cannot move a folder into itself")
+        except ValueError:
+            pass
+    target = destination / source.name
+    if target.exists():
+        stem, suffix = source.stem, source.suffix if source.is_file() else ""
+        for n in range(1, 100000):
+            label = " — копия" if n == 1 else f" — копия {n}"
+            candidate = destination / f"{stem}{label}{suffix}"
+            if not candidate.exists():
+                target = candidate
+                break
+    shutil.move(str(source), str(target))
+    return {"ok": True, "name": target.name}
+
+
 @app.delete("/api/delete")
 def delete(path: str, x_auth_token: str = Header("")):
     check(x_auth_token)
     p = safe(path)
-    if p.is_dir():
+    if p.is_dir() and p != STORAGE:
         shutil.rmtree(p)
     elif p.is_file():
         p.unlink()
     else:
         raise HTTPException(404, "Not found")
+    return {"ok": True}
+
+
+@app.post("/api/trash")
+def trash(body: TrashBody, x_auth_token: str = Header("")):
+    check(x_auth_token)
+    source = safe(body.path)
+    if not source.exists() or source == STORAGE:
+        raise HTTPException(404, "Not found")
+    item_id = uuid.uuid4().hex
+    target = TRASH / f"{item_id}_{source.name}"
+    shutil.move(str(source), str(target))
+    index = read_index()
+    index[item_id] = {"name": source.name, "path": source.relative_to(STORAGE).as_posix(), "is_dir": target.is_dir()}
+    write_index(index)
+    return {"ok": True, "id": item_id}
+
+
+@app.get("/api/trash")
+def trash_list(x_auth_token: str = Header("")):
+    check(x_auth_token)
+    index = read_index()
+    return {"items": [{"id": k, **v} for k, v in index.items()]}
+
+
+@app.post("/api/trash/restore")
+def restore(body: TrashItem, x_auth_token: str = Header("")):
+    check(x_auth_token)
+    index = read_index()
+    info = index.get(body.id)
+    if not info:
+        raise HTTPException(404, "Trash item not found")
+    matches = list(TRASH.glob(f"{body.id}_*"))
+    if not matches:
+        raise HTTPException(404, "Trash item not found")
+    destination = safe(str(Path(info["path"]).parent))
+    destination.mkdir(parents=True, exist_ok=True)
+    target = destination / info["name"]
+    if target.exists():
+        target = destination / f"{Path(info['name']).stem} — восстановлено{Path(info['name']).suffix}"
+    shutil.move(str(matches[0]), str(target))
+    del index[body.id]
+    write_index(index)
+    return {"ok": True, "name": target.name}
+
+
+@app.post("/api/trash/permanent-delete")
+def permanent_delete(body: TrashItem, x_auth_token: str = Header("")):
+    check(x_auth_token)
+    index = read_index()
+    if body.id not in index:
+        raise HTTPException(404, "Trash item not found")
+    for item in TRASH.glob(f"{body.id}_*"):
+        if item.is_dir():
+            shutil.rmtree(item)
+        elif item.is_file():
+            item.unlink()
+    del index[body.id]
+    write_index(index)
+    return {"ok": True}
+
+
+@app.delete("/api/trash")
+def empty_trash(x_auth_token: str = Header("")):
+    check(x_auth_token)
+    for item in TRASH.iterdir():
+        if item.name == "index.json":
+            continue
+        if item.is_dir():
+            shutil.rmtree(item)
+        else:
+            item.unlink()
+    write_index({})
     return {"ok": True}
 
 
