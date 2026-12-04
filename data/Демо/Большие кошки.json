@@ -1,0 +1,10 @@
+{
+  "title": "Большие кошки",
+  "animals": [
+    {"name": "Лев", "continent": "Африка", "weight_kg": 190, "habitat": "саванна", "known_for": "живёт прайдами"},
+    {"name": "Тигр", "continent": "Азия", "weight_kg": 220, "habitat": "лес", "known_for": "самая крупная кошка"},
+    {"name": "Леопард", "continent": "Африка и Азия", "weight_kg": 60, "habitat": "лес и саванна", "known_for": "отлично лазает по деревьям"},
+    {"name": "Ягуар", "continent": "Южная Америка", "weight_kg": 95, "habitat": "тропический лес", "known_for": "самый сильный укус"},
+    {"name": "Снежный барс", "continent": "Азия", "weight_kg": 40, "habitat": "горы", "known_for": "длинный пушистый хвост"}
+  ]
+}
