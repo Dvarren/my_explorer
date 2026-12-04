@@ -4,6 +4,8 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QLabel,
     QVBoxLayout,
+    QHBoxLayout,
+    QPushButton,
     QDialog,
     QApplication,
 )
@@ -12,9 +14,12 @@ from PySide6.QtGui import (
     QPixmap,
     QPalette,
     QBrush,
+    QIcon,
+    QPainter,
+    QColor,
 )
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSize
 
 from .home_screen import HomeScreen
 from .browser_screen import BrowserScreen
@@ -28,6 +33,21 @@ from ..infra.paths import resource_path
 from ..providers.bundled import BundledProvider
 from ..providers.local_folder import LocalFolderProvider
 from ..providers.cloud import CloudProvider
+
+
+def colored_icon(path: str, color: str = "#a0a0a0") -> QIcon:
+    """Загружает SVG/PNG и перекрашивает его в указанный цвет."""
+    pixmap = QPixmap(str(resource_path(path)))
+    if pixmap.isNull():
+        return QIcon()
+    colored = QPixmap(pixmap.size())
+    colored.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(colored)
+    painter.drawPixmap(0, 0, pixmap)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    painter.fillRect(colored.rect(), QColor(color))
+    painter.end()
+    return QIcon(colored)
 
 
 class MainWindow(QMainWindow):
@@ -58,9 +78,10 @@ class MainWindow(QMainWindow):
         }
 
         self.background_label = QLabel()
+        
+        # ИЗМЕНЕНИЕ: Выравниваем картинку по центру (было AlignRight)
         self.background_label.setAlignment(
-            Qt.AlignmentFlag.AlignTop
-            | Qt.AlignmentFlag.AlignHCenter
+            Qt.AlignmentFlag.AlignCenter
         )
         self.background_label.setStyleSheet(
             "background-color: #2b2b2b;"
@@ -69,8 +90,8 @@ class MainWindow(QMainWindow):
         if bg_path.exists():
             pixmap = QPixmap(str(bg_path))
             pixmap = pixmap.scaled(
-                300,
-                299,
+                650,
+                650,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
@@ -87,8 +108,40 @@ class MainWindow(QMainWindow):
         )
 
         layout = QVBoxLayout(self.background_label)
-        #layout.setContentsMargins(0, 0, 0, 0)
+        
+        # Если логотип встал ровно по центру, но вам нужно сдвинуть его чуть ЛЕВЕЕ,
+        # раскомментируйте строку ниже и меняйте число 150 (отступ справа):
+        # layout.setContentsMargins(0, 0, 150, 0) 
+        
         layout.addWidget(self.stack)
+
+        # --- Кнопка "Выйти" со светло-серой иконкой и текстом ---
+        exit_layout = QHBoxLayout()
+        exit_layout.addStretch()
+
+        self.btn_exit = QPushButton("  Выйти")
+        self.btn_exit.setFixedSize(120, 35)
+        self.btn_exit.setStyleSheet("""
+            QPushButton {
+                background-color: #d9534f;
+                color: #a0a0a0;
+                border: none;
+                border-radius: 5px;
+                font-weight: bold;
+                padding-left: 6px;
+                text-align: left;
+            }
+            QPushButton:hover {
+                background-color: #c9302c;
+                color: #c0c0c0;
+            }
+        """)
+        self.btn_exit.setIcon(colored_icon("icons/logout.svg", "#a0a0a0"))
+        self.btn_exit.setIconSize(QSize(18, 18))
+        self.btn_exit.clicked.connect(self.close)
+
+        exit_layout.addWidget(self.btn_exit)
+        layout.addLayout(exit_layout)
 
         self.setCentralWidget(self.background_label)
 
