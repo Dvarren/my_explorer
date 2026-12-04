@@ -1,9 +1,13 @@
 import json
 import random
+import sys
 import tkinter as tk
 from pathlib import Path
 
-FOLDER = Path(__file__).resolve().parent
+if getattr(sys, "frozen", False):
+    FOLDER = Path(sys.executable).resolve().parent
+else:
+    FOLDER = Path(__file__).resolve().parent
 
 QUESTIONS = [
     {"q": "Как называется группа львов?",
@@ -37,12 +41,29 @@ def load_player_name():
         return "Игрок"
 
 
+def save_player_name(name):
+    settings_path = FOLDER / "settings.json"
+    data = {}
+    try:
+        if settings_path.exists():
+            with open(settings_path, encoding="utf-8") as f:
+                data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    data["player_name"] = name
+    try:
+        with open(settings_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+
+
 class QuizApp(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Викторина про льва")
-        self.geometry("560x420")
-        self.minsize(480, 380)
+        self.geometry("560x450")
+        self.minsize(480, 410)
         self.configure(padx=20, pady=20)
 
         self.player_name = load_player_name()
@@ -64,8 +85,21 @@ class QuizApp(tk.Tk):
         self.clear()
         tk.Label(self.container, text="Викторина про льва",
                  font=("Segoe UI", 20, "bold")).pack(pady=(10, 5))
-        tk.Label(self.container, text=f"Привет, {self.player_name}!",
-                 font=("Segoe UI", 12)).pack(pady=(0, 20))
+
+        self.greeting_label = tk.Label(self.container, text=f"Привет, {self.player_name}!",
+                                       font=("Segoe UI", 12))
+        self.greeting_label.pack(pady=(0, 12))
+
+        tk.Label(self.container, text="Введите ваше имя:",
+                 font=("Segoe UI", 11)).pack()
+
+        self.name_var = tk.StringVar(value="" if self.player_name == "Игрок" else self.player_name)
+        self.name_var.trace_add("write", self.update_greeting)
+        name_entry = tk.Entry(self.container, textvariable=self.name_var,
+                              font=("Segoe UI", 12), width=22, justify="center")
+        name_entry.pack(pady=(4, 15))
+        name_entry.focus_set()
+
         tk.Label(self.container, text="Сколько вопросов хочешь?",
                  font=("Segoe UI", 12)).pack()
 
@@ -77,7 +111,16 @@ class QuizApp(tk.Tk):
         tk.Button(self.container, text="Начать", font=("Segoe UI", 12),
                   width=14, command=self.start_game).pack(pady=15)
 
+    def update_greeting(self, *_):
+        entered = self.name_var.get().strip()
+        display_name = entered if entered else "Игрок"
+        self.greeting_label.configure(text=f"Привет, {display_name}!")
+
     def start_game(self):
+        entered = self.name_var.get().strip()
+        self.player_name = entered if entered else "Игрок"
+        save_player_name(self.player_name)
+
         try:
             count = int(self.count_var.get())
         except (tk.TclError, ValueError):
@@ -151,7 +194,7 @@ class QuizApp(tk.Tk):
         total = len(self.questions)
         tk.Label(self.container, text="Игра окончена",
                  font=("Segoe UI", 20, "bold")).pack(pady=(30, 10))
-        tk.Label(self.container, text=f"Твой результат: {self.score} из {total}",
+        tk.Label(self.container, text=f"{self.player_name}, твой результат: {self.score} из {total}",
                  font=("Segoe UI", 14)).pack(pady=10)
 
         tk.Button(self.container, text="Играть ещё", font=("Segoe UI", 12),
