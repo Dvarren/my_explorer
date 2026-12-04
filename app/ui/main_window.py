@@ -63,7 +63,7 @@ class MainWindow(QMainWindow):
             | Qt.AlignmentFlag.AlignHCenter
         )
         self.background_label.setStyleSheet(
-            "background-color: white;"
+            "background-color: #2b2b2b;"
         )
 
         if bg_path.exists():
@@ -87,7 +87,7 @@ class MainWindow(QMainWindow):
         )
 
         layout = QVBoxLayout(self.background_label)
-        layout.setContentsMargins(0, 20, 0, 50)
+        #layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.stack)
 
         self.setCentralWidget(self.background_label)

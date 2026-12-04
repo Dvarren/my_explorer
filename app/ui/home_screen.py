@@ -18,50 +18,38 @@ class HomeScreen(QWidget):
 
         self.main_window = main_window
 
-        self.setAttribute(
-            Qt.WidgetAttribute.WA_TranslucentBackground
-        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
-        # Главный layout.
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 30, 24, 30)
-        layout.setSpacing(0)
+        # Главный вертикальный слой
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(24, 30, 24, 30)
+        main_layout.setSpacing(0)
 
-        # Верхняя пружинка.
-        layout.addStretch(1)
+        # ===== ОТСТУП СВЕРХУ (опускаем всё вниз) =====
+        main_layout.addSpacing(120)  # <--- МЕНЯЙ ЧИСЛО, ЧТОБЫ ОПУСТИТЬ ВЫШЕ/НИЖЕ
 
-        # Центральный контейнер.
-        content = QWidget()
-        content.setMaximumWidth(520)
+        # ===== ВЕРХНЯЯ ЧАСТЬ: Заголовок + Поиск (в одну строку) =====
+        top_layout = QHBoxLayout()
+        top_layout.setSpacing(20)
 
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(12)
-
-        # Заголовок.
+        # Заголовок (слева)
         title = QLabel("Выберите папку")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title.setWordWrap(True)
+        title.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         title.setStyleSheet("""
             QLabel {
                 color: #004394;
                 font-size: 32px;
                 font-weight: bold;
-                padding: 0;
-                margin: 0;
             }
         """)
+        top_layout.addWidget(title)
 
-        content_layout.addWidget(title)
-
-        # Строка поиска.
+        # Поиск + кнопка "Найти"
         search_layout = QHBoxLayout()
         search_layout.setSpacing(8)
 
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText(
-            "Поиск по имени..."
-        )
+        self.search_edit.setPlaceholderText("Поиск по имени...")
         self.search_edit.setMinimumHeight(44)
         self.search_edit.setSizePolicy(
             QSizePolicy.Policy.Expanding,
@@ -76,7 +64,6 @@ class HomeScreen(QWidget):
                 padding: 6px 12px;
                 font-size: 16px;
             }
-
             QLineEdit:focus {
                 border: 2px solid #2563EB;
             }
@@ -94,108 +81,60 @@ class HomeScreen(QWidget):
                 font-size: 16px;
                 font-weight: bold;
             }
-
             QPushButton:hover {
                 background-color: #2563EB;
             }
-
             QPushButton:pressed {
                 background-color: #00316d;
             }
         """)
 
-        self.btn_search.clicked.connect(
-            self._start_search
-        )
+        self.btn_search.clicked.connect(self._start_search)
+        self.search_edit.returnPressed.connect(self._start_search)
 
-        self.search_edit.returnPressed.connect(
-            self._start_search
-        )
+        search_layout.addWidget(self.search_edit, 1)  # Поиск растягивается
+        search_layout.addWidget(self.btn_search)
+        top_layout.addLayout(search_layout, 1)  # Поиск занимает всё свободное место
 
-        search_layout.addWidget(
-            self.search_edit,
-            1
-        )
-        search_layout.addWidget(
-            self.btn_search
-        )
+        main_layout.addLayout(top_layout)
 
-        content_layout.addLayout(search_layout)
-
-        # Подсказка под поиском.
-        hint = QLabel(
-            "Введите имя файла и нажмите «Найти»"
-        )
+        # Подсказка под поиском (по центру)
+        hint = QLabel("Введите имя файла и нажмите «Найти»")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint.setWordWrap(True)
-        hint.setStyleSheet("""
-            QLabel {
-                color: #004394;
-                font-size: 14px;
-                padding: 0;
-                margin: 0;
-            }
-        """)
+        hint.setStyleSheet("QLabel { color: #004394; font-size: 14px; }")
+        main_layout.addWidget(hint)
 
-        content_layout.addWidget(hint)
+        # ===== ОТСТУП МЕЖДУ ПОИСКОМ И КНОПКАМИ =====
+        main_layout.addSpacing(40)  # <--- МЕНЯЙ ЧИСЛО
 
-        # Кнопки разделов.
-        self.btn_bundled = self._create_folder_button(
-            "📁  Приложение"
-        )
-        self.btn_local = self._create_folder_button(
-            "💻  Моя папка"
-        )
-        self.btn_cloud = self._create_folder_button(
-            "☁️  Облако"
-        )
-        self.btn_trash = self._create_folder_button(
-            "🗑  Корзина"
-        )
-        self.btn_settings = self._create_folder_button(
-            "⚙️  Настройки"
-        )
+        # ===== КНОПКИ (слева) =====
+        buttons_layout = QVBoxLayout()
+        buttons_layout.setSpacing(12)
 
-        self.btn_bundled.clicked.connect(
-            lambda: self.main_window.open_folder("bundled")
-        )
+        self.btn_bundled = self._create_folder_button("📁  Приложение")
+        self.btn_local = self._create_folder_button("💻  Моя папка")
+        self.btn_cloud = self._create_folder_button("☁️  Облако")
+        self.btn_trash = self._create_folder_button("🗑  Корзина")
+        self.btn_settings = self._create_folder_button("⚙️  Настройки")
 
-        self.btn_local.clicked.connect(
-            lambda: self.main_window.open_folder("local")
-        )
+        self.btn_bundled.clicked.connect(lambda: self.main_window.open_folder("bundled"))
+        self.btn_local.clicked.connect(lambda: self.main_window.open_folder("local"))
+        self.btn_cloud.clicked.connect(lambda: self.main_window.open_folder("cloud"))
+        self.btn_trash.clicked.connect(self._open_trash)
+        self.btn_settings.clicked.connect(self._open_settings)
 
-        self.btn_cloud.clicked.connect(
-            lambda: self.main_window.open_folder("cloud")
-        )
+        buttons_layout.addWidget(self.btn_bundled, alignment=Qt.AlignmentFlag.AlignLeft)
+        buttons_layout.addWidget(self.btn_local, alignment=Qt.AlignmentFlag.AlignLeft)
+        buttons_layout.addWidget(self.btn_cloud, alignment=Qt.AlignmentFlag.AlignLeft)
+        buttons_layout.addWidget(self.btn_trash, alignment=Qt.AlignmentFlag.AlignLeft)
+        buttons_layout.addWidget(self.btn_settings, alignment=Qt.AlignmentFlag.AlignLeft)
 
-        self.btn_trash.clicked.connect(
-            self._open_trash
-        )
+        main_layout.addLayout(buttons_layout)
 
-        self.btn_settings.clicked.connect(
-            self._open_settings
-        )
+        # Пружинка снизу
+        main_layout.addStretch()
 
-        content_layout.addWidget(self.btn_bundled)
-        content_layout.addWidget(self.btn_local)
-        content_layout.addWidget(self.btn_cloud)
-        content_layout.addWidget(self.btn_trash)
-        content_layout.addWidget(self.btn_settings)
-
-        # Центрируем контейнер по горизонтали.
-        layout.addWidget(
-            content,
-            alignment=Qt.AlignmentFlag.AlignHCenter
-        )
-
-        # Нижняя пружинка.
-        layout.addStretch(1)
-
-        self.setStyleSheet("""
-            QWidget {
-                background-color: transparent;
-            }
-        """)
+        self.setStyleSheet("QWidget { background-color: transparent; }")
 
     def apply_preferences(self, config):
         apply_text_preferences(self, config)
@@ -207,49 +146,23 @@ class HomeScreen(QWidget):
         }.get(config.get("icon_size"), 40)
 
         buttons = (
-            (
-                self.btn_bundled,
-                "Приложение",
-                QStyle.StandardPixmap.SP_DirIcon,
-            ),
-            (
-                self.btn_local,
-                "Моя папка",
-                QStyle.StandardPixmap.SP_ComputerIcon,
-            ),
-            (
-                self.btn_cloud,
-                "Облако",
-                QStyle.StandardPixmap.SP_DriveNetIcon,
-            ),
-            (
-                self.btn_trash,
-                "Корзина",
-                QStyle.StandardPixmap.SP_TrashIcon,
-            ),
-            (
-                self.btn_settings,
-                "Настройки",
-                QStyle.StandardPixmap.SP_FileDialogDetailedView,
-            ),
+            (self.btn_bundled, "Приложение", QStyle.StandardPixmap.SP_DirIcon),
+            (self.btn_local, "Моя папка", QStyle.StandardPixmap.SP_ComputerIcon),
+            (self.btn_cloud, "Облако", QStyle.StandardPixmap.SP_DriveNetIcon),
+            (self.btn_trash, "Корзина", QStyle.StandardPixmap.SP_TrashIcon),
+            (self.btn_settings, "Настройки", QStyle.StandardPixmap.SP_FileDialogDetailedView),
         )
 
         for button, text, standard_icon in buttons:
-            # Убираем эмодзи из текста и ставим настоящий QIcon.
             button.setText(text)
-            button.setIcon(
-                self.style().standardIcon(standard_icon)
-            )
-            button.setIconSize(
-                QSize(icon_size, icon_size)
-            )
+            button.setIcon(self.style().standardIcon(standard_icon))
+            button.setIconSize(QSize(icon_size, icon_size))
 
             minimum_height = max(
                 60,
                 icon_size + 24,
                 button.fontMetrics().height() + 24,
             )
-
             button.setMinimumHeight(minimum_height)
             button.updateGeometry()
 
@@ -258,15 +171,9 @@ class HomeScreen(QWidget):
 
     def _create_folder_button(self, text):
         button = QPushButton(text)
-
         button.setMinimumHeight(60)
-        button.setMinimumWidth(420)
-
-        button.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Fixed
-        )
-
+        button.setFixedWidth(300)
+        button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         button.setStyleSheet("""
             QPushButton {
                 background-color: #004394;
@@ -277,66 +184,36 @@ class HomeScreen(QWidget):
                 font-size: 20px;
                 font-weight: bold;
             }
-
             QPushButton:hover {
                 background-color: #2563EB;
             }
-
             QPushButton:pressed {
                 background-color: #00316d;
             }
         """)
-
         return button
 
     def _start_search(self):
         text = self.search_edit.text().strip()
-
-        handler = getattr(
-            self.main_window,
-            "open_search_from_home",
-            None
-        )
-
+        handler = getattr(self.main_window, "open_search_from_home", None)
         if callable(handler):
             handler(text)
             return
-
         self.main_window.open_folder("local")
 
     def _open_trash(self):
-        handler = getattr(
-            self.main_window,
-            "open_trash_from_home",
-            None
-        )
-
+        handler = getattr(self.main_window, "open_trash_from_home", None)
         if callable(handler):
             handler()
 
     def _open_settings(self):
-        handler = getattr(
-            self.main_window,
-            "open_settings_from_home",
-            None
-        )
-
+        handler = getattr(self.main_window, "open_settings_from_home", None)
         if callable(handler):
             handler()
             return
 
-        browser_screen = getattr(
-            self.main_window,
-            "browser_screen",
-            None
-        )
-
+        browser_screen = getattr(self.main_window, "browser_screen", None)
         if browser_screen is not None:
-            open_settings = getattr(
-                browser_screen,
-                "open_settings",
-                None
-            )
-
+            open_settings = getattr(browser_screen, "open_settings", None)
             if callable(open_settings):
                 open_settings()
