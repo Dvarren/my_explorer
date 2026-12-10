@@ -9,7 +9,25 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 from PySide6.QtCore import Qt, QSize
+from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor
+
 from .preferences import apply_text_preferences
+from ..infra.paths import resource_path
+
+
+def colored_icon(path: str, color: str = "#a0a0a0") -> QIcon:
+    """Загружает SVG/PNG и перекрашивает его в указанный цвет."""
+    pixmap = QPixmap(str(resource_path(path)))
+    if pixmap.isNull():
+        return QIcon()
+    colored = QPixmap(pixmap.size())
+    colored.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(colored)
+    painter.drawPixmap(0, 0, pixmap)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    painter.fillRect(colored.rect(), QColor(color))
+    painter.end()
+    return QIcon(colored)
 
 
 class HomeScreen(QWidget):
@@ -26,7 +44,7 @@ class HomeScreen(QWidget):
         main_layout.setSpacing(0)
 
         # ===== ОТСТУП СВЕРХУ (опускаем всё вниз) =====
-        main_layout.addSpacing(120)  # <--- МЕНЯЙ ЧИСЛО, ЧТОБЫ ОПУСТИТЬ ВЫШЕ/НИЖЕ
+        
 
         # ===== ВЕРХНЯЯ ЧАСТЬ: Заголовок + Поиск (в одну строку) =====
         top_layout = QHBoxLayout()
@@ -51,10 +69,7 @@ class HomeScreen(QWidget):
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("Поиск по имени...")
         self.search_edit.setMinimumHeight(44)
-        self.search_edit.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Fixed
-        )
+        
         self.search_edit.setStyleSheet("""
             QLineEdit {
                 color: #004394;
@@ -92,30 +107,40 @@ class HomeScreen(QWidget):
         self.btn_search.clicked.connect(self._start_search)
         self.search_edit.returnPressed.connect(self._start_search)
 
-        search_layout.addWidget(self.search_edit, 1)  # Поиск растягивается
+        
+        search_layout.addWidget(self.search_edit) 
         search_layout.addWidget(self.btn_search)
-        top_layout.addLayout(search_layout, 1)  # Поиск занимает всё свободное место
+        
+        self.hint = QLabel("Введите имя файла и нажмите «Найти»")
+        self.hint.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.hint.setStyleSheet("QLabel { color: #9fb3c8; font-size: 12px; padding-left: 2px; }")
+
+        search_vertical = QVBoxLayout()
+        search_vertical.setSpacing(6)
+        search_vertical.setContentsMargins(0, 0, 0, 0)
+        
+        search_vertical.addLayout(search_layout)
+        search_vertical.addWidget(self.hint)
+
+        top_layout.addLayout(search_vertical , 1)  
 
         main_layout.addLayout(top_layout)
-
-        # Подсказка под поиском (по центру)
-        hint = QLabel("Введите имя файла и нажмите «Найти»")
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint.setStyleSheet("QLabel { color: #004394; font-size: 14px; }")
-        main_layout.addWidget(hint)
-
-        # ===== ОТСТУП МЕЖДУ ПОИСКОМ И КНОПКАМИ =====
-        main_layout.addSpacing(40)  # <--- МЕНЯЙ ЧИСЛО
-
+        top_layout.addStretch()
+        main_layout.addSpacing(80)  
+        
         # ===== КНОПКИ (слева) =====
         buttons_layout = QVBoxLayout()
         buttons_layout.setSpacing(12)
 
-        self.btn_bundled = self._create_folder_button("📁  Приложение")
-        self.btn_local = self._create_folder_button("💻  Моя папка")
-        self.btn_cloud = self._create_folder_button("☁️  Облако")
-        self.btn_trash = self._create_folder_button("🗑  Корзина")
-        self.btn_settings = self._create_folder_button("⚙️  Настройки")
+        # Создаём кнопки с текстом (без emoji)
+        self.btn_bundled = self._create_folder_button("Приложение")
+        self.btn_local = self._create_folder_button("Моя папка")
+        self.btn_cloud = self._create_folder_button("Облако")
+        self.btn_trash = self._create_folder_button("Корзина")
+        self.btn_settings = self._create_folder_button("Настройки")
+
+        # Применяем светло-серые SVG-иконки
+        self._apply_icons()
 
         self.btn_bundled.clicked.connect(lambda: self.main_window.open_folder("bundled"))
         self.btn_local.clicked.connect(lambda: self.main_window.open_folder("local"))
@@ -136,6 +161,19 @@ class HomeScreen(QWidget):
 
         self.setStyleSheet("QWidget { background-color: transparent; }")
 
+    def _apply_icons(self):
+        """Применяет светло-серые SVG-иконки к кнопкам."""
+        icons = (
+            (self.btn_bundled, "icons/folder.svg"),
+            (self.btn_local, "icons/monitor.svg"),
+            (self.btn_cloud, "icons/cloud.svg"),
+            (self.btn_trash, "icons/trash.svg"),
+            (self.btn_settings, "icons/settings.svg"),
+        )
+        for button, path in icons:
+            button.setIcon(colored_icon(path, "#a0a0a0"))
+            button.setIconSize(QSize(24, 24))
+
     def apply_preferences(self, config):
         apply_text_preferences(self, config)
 
@@ -146,16 +184,16 @@ class HomeScreen(QWidget):
         }.get(config.get("icon_size"), 40)
 
         buttons = (
-            (self.btn_bundled, "Приложение", QStyle.StandardPixmap.SP_DirIcon),
-            (self.btn_local, "Моя папка", QStyle.StandardPixmap.SP_ComputerIcon),
-            (self.btn_cloud, "Облако", QStyle.StandardPixmap.SP_DriveNetIcon),
-            (self.btn_trash, "Корзина", QStyle.StandardPixmap.SP_TrashIcon),
-            (self.btn_settings, "Настройки", QStyle.StandardPixmap.SP_FileDialogDetailedView),
+            (self.btn_bundled, "Приложение", "icons/folder.svg"),
+            (self.btn_local, "Моя папка", "icons/monitor.svg"),
+            (self.btn_cloud, "Облако", "icons/cloud.svg"),
+            (self.btn_trash, "Корзина", "icons/trash.svg"),
+            (self.btn_settings, "Настройки", "icons/settings.svg"),
         )
 
-        for button, text, standard_icon in buttons:
+        for button, text, icon_path in buttons:
             button.setText(text)
-            button.setIcon(self.style().standardIcon(standard_icon))
+            button.setIcon(colored_icon(icon_path, "#a0a0a0"))
             button.setIconSize(QSize(icon_size, icon_size))
 
             minimum_height = max(
@@ -183,6 +221,7 @@ class HomeScreen(QWidget):
                 padding: 8px 18px;
                 font-size: 20px;
                 font-weight: bold;
+                text-align: left;
             }
             QPushButton:hover {
                 background-color: #2563EB;
