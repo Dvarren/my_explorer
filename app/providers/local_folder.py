@@ -2,6 +2,7 @@ import os
 import shutil
 import json
 import uuid
+import subprocess
 from pathlib import Path
 
 from .base import StorageProvider, FileEntry
@@ -163,13 +164,66 @@ class LocalFolderProvider(StorageProvider):
             for child in children
         ]
 
+    @staticmethod
+    def _find_python_launcher() -> list[str] | None:
+        candidates = [
+            ["py", "-3"],
+            ["py"],
+            ["python"],
+            ["python3"],
+        ]
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+        for cmd in candidates:
+            try:
+                result = subprocess.run(
+                    cmd + ["--version"],
+                    capture_output=True,
+                    timeout=5,
+                    creationflags=creationflags,
+                )
+                if result.returncode == 0:
+                    return cmd
+            except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+                continue
+
+        return None
+
+    def _run_python_script(self, path: Path) -> None:
+        launcher = self._find_python_launcher()
+
+        if launcher is None:
+            raise RuntimeError(
+                "Python не найден в системе. "
+                "Установите Python 3 или добавьте его в PATH."
+            )
+
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+        subprocess.Popen(
+            launcher + [str(path)],
+            cwd=str(path.parent),          
+            creationflags=creationflags,
+        )
+
     def open_file(self, rel_path: str):
         full_path = self._path(rel_path)
 
         if not full_path.is_file():
-            raise FileNotFoundError(
-                "Файл не найден."
+            raise FileNotFoundError("Файл не найден.")
+
+        suffix = full_path.suffix.lower()
+
+        if suffix == ".py":
+            self._run_python_script(full_path)
+            return
+
+        if suffix == ".exe":
+            subprocess.Popen(
+                [str(full_path)],
+                cwd=str(full_path.parent),
             )
+            return
 
         os.startfile(str(full_path))
 
