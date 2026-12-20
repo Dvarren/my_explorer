@@ -1632,7 +1632,31 @@ class BrowserScreen(QWidget):
             and has_selection
             and not is_global
         )
-
+        menu.setStyleSheet("""
+            QMenu {
+                background-color: white;
+                color: #004394;
+                border: 1px solid #004394;
+                border-radius: 6px;
+                padding: 4px 0;
+            }
+            QMenu::item {
+                padding: 6px 24px;
+                background-color: transparent;
+            }
+            QMenu::item:selected {
+                background-color: #E0E7FF;
+                color: #004394;
+            }
+            QMenu::item:disabled {
+                color: #AAAAAA;
+            }
+            QMenu::separator {
+                height: 1px;
+                background: #D0D7E5;
+                margin: 4px 8px;
+            }
+        """)
         chosen_action = menu.exec(
             self.view.viewport().mapToGlobal(
                 position
