@@ -270,16 +270,34 @@ class CloudProvider(StorageProvider):
 
         response.raise_for_status()
 
-    def create_folder(self, rel_dir: str, name: str) -> str:
-        rel_dir = self._normalize_remote_path(rel_dir)
+    @staticmethod
+    def _validate_new_name(name: str) -> str:
         name = str(name or "").strip()
 
         if (
             not name
             or name in {".", ".."}
             or any(char in name for char in '<>:"/\\|?*')
+            or any(ord(char) < 32 for char in name)
+            or name.endswith((".", " "))
         ):
-            raise ValueError("Введите корректное имя папки.")
+            raise ValueError("Введите корректное имя.")
+
+        stem = name.split(".", 1)[0].upper()
+        reserved = {"CON", "PRN", "AUX", "NUL"}
+        reserved.update(f"COM{i}" for i in range(1, 10))
+        reserved.update(f"LPT{i}" for i in range(1, 10))
+
+        if stem in reserved:
+            raise ValueError(
+                "Это имя зарезервировано системой. Выберите другое."
+            )
+
+        return name
+
+    def create_folder(self, rel_dir: str, name: str) -> str:
+        rel_dir = self._normalize_remote_path(rel_dir)
+        name = self._validate_new_name(name)
 
         self._cache.clear()
         existing = {
@@ -299,6 +317,35 @@ class CloudProvider(StorageProvider):
         )
         self.mkdir(target)
         return name
+
+    def create_file(self, rel_dir: str, name: str) -> str:
+        rel_dir = self._normalize_remote_path(rel_dir)
+        name = self._validate_new_name(name)
+        target = (
+            f"{rel_dir}/{name}"
+            if rel_dir
+            else name
+        )
+        self._cache.clear()
+
+        response = self.session.post(
+            f"{self.base}/api/create-file",
+            json={"path": target},
+            timeout=15,
+        )
+        self._cache.clear()
+
+        if response.status_code == 409:
+            raise FileExistsError(
+                "Объект с таким именем уже существует."
+            )
+        if response.status_code == 404:
+            raise FileNotFoundError(
+                "Папка назначения не существует."
+            )
+
+        response.raise_for_status()
+        return str(response.json().get("name", name))
 
     def delete(self, path: str):
         path = self._normalize_remote_path(path)

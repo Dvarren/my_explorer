@@ -786,7 +786,7 @@ class BrowserScreen(QWidget):
         )
 
         self.btn_create.setEnabled(
-            is_local
+            is_managed
             and not in_global_search
             and not busy
         )
@@ -1576,7 +1576,10 @@ class BrowserScreen(QWidget):
     def _create_file(self):
         if not isinstance(
             self.provider,
-            LocalFolderProvider,
+            (
+                LocalFolderProvider,
+                CloudProvider,
+            ),
         ):
             return
 
@@ -2171,7 +2174,7 @@ class BrowserScreen(QWidget):
         )
 
         create_action.setEnabled(
-            is_local and not is_global and not busy
+            is_managed and not is_global and not busy
         )
 
         copy_action.setEnabled(

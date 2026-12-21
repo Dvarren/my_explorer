@@ -192,6 +192,30 @@ def mkdir(body: NewFolder, x_auth_token: str = Header("")):
     return {"ok": True}
 
 
+@app.post("/api/create-file")
+def create_file(body: NewFolder, x_auth_token: str = Header("")):
+    check(x_auth_token)
+    target = safe(body.path)
+    if target == STORAGE:
+        raise HTTPException(400, "Bad path")
+    if target == TRASH or TRASH in target.parents:
+        raise HTTPException(400, "Bad path")
+    clean_name(target.name)
+    if not target.parent.is_dir():
+        raise HTTPException(404, "Parent directory not found")
+    if os.path.lexists(target):
+        raise HTTPException(409, "Already exists")
+    try:
+        # "xb" создаёт только новый пустой файл и не перезаписывает существующий.
+        with open(target, "xb"):
+            pass
+    except FileExistsError:
+        raise HTTPException(409, "Already exists")
+    except FileNotFoundError:
+        raise HTTPException(404, "Parent directory not found")
+    return {"ok": True, "name": target.name}
+
+
 @app.post("/api/rename")
 def rename(body: RenameBody, x_auth_token: str = Header("")):
     check(x_auth_token)
