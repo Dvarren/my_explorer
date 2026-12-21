@@ -44,12 +44,28 @@ class CloudDialog(QDialog):
         self.result_token = ""
 
     def _test(self):
+        url = self.url_edit.text().strip().rstrip("/")
+        token = self.token_edit.text().strip()
+
+        if not url:
+            QMessageBox.warning(self, "Ошибка", "Укажите URL сервера")
+            return
+
         try:
             r = requests.get(
-                self.url_edit.text().rstrip("/") + "/api/status", timeout=3
+                url + "/api/list",
+                params={"path": ""},
+                headers={"X-Auth-Token": token},
+                timeout=3,
             )
-            if r.ok:
-                QMessageBox.information(self, "ОК", "Сервер отвечает.")
+            if r.status_code == 401:
+                QMessageBox.warning(self, "Ошибка", "Неверный токен")
+            elif r.ok:
+                QMessageBox.information(
+                    self,
+                    "ОК",
+                    "Сервер отвечает, токен подходит.",
+                )
             else:
                 QMessageBox.warning(self, "Ошибка", f"Сервер вернул {r.status_code}")
         except Exception as e:
@@ -75,9 +91,6 @@ class CloudDialog(QDialog):
                 QMessageBox.warning(self, "Ошибка", f"Сервер вернул {r.status_code}")
                 return
         except Exception as e:
-            print("\n=== ОШИБКА ПРИ ПОДКЛЮЧЕНИИ ===")
-            print(repr(e))  # Это выведет точную причину в терминал
-            print("==============================\n")
             QMessageBox.critical(self, "Ошибка", f"Сервер недоступен: {e}")
             return
         self.result_url = url

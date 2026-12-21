@@ -2,10 +2,11 @@ from pathlib import Path, PurePosixPath
 import requests
 import os
 import tempfile
+import uuid
 
 from PySide6.QtCore import QFileSystemWatcher, QTimer
 
-from .base import StorageProvider, FileEntry
+from .base import StorageProvider, FileEntry, OperationCancelled
 
 
 class CloudProvider(StorageProvider):
@@ -100,6 +101,7 @@ class CloudProvider(StorageProvider):
                     path=entry_path,
                     name=name,
                     is_dir=bool(item["is_dir"]),
+                    size=int(item.get("size") or 0),
                 )
             )
 
@@ -107,34 +109,152 @@ class CloudProvider(StorageProvider):
 
         return entries
 
-    def download(self, path: str, local: Path) -> Path:
+    def download(
+        self,
+        path: str,
+        local: Path,
+        progress=None,
+        cancel_event=None,
+    ) -> Path:
         path = self._normalize_remote_path(path)
+        local = Path(local)
+        # Пишем во временный файл рядом и заменяем цель только после успеха:
+        # отменённое или оборванное скачивание не оставит битый файл.
+        temporary = local.with_name(
+            f".{local.name}.{uuid.uuid4().hex}.part"
+        )
 
-        with self.session.get(
-            f"{self.base}/api/download",
-            params={"path": path},
-            stream=True,
-            timeout=60,
-        ) as response:
-            response.raise_for_status()
+        try:
+            with self.session.get(
+                f"{self.base}/api/download",
+                params={"path": path},
+                stream=True,
+                timeout=60,
+            ) as response:
+                response.raise_for_status()
 
-            with open(local, "wb") as file:
-                for chunk in response.iter_content(65536):
-                    file.write(chunk)
+                try:
+                    total = int(
+                        response.headers.get("content-length") or 0
+                    )
+                except (TypeError, ValueError):
+                    total = 0
+
+                done = 0
+
+                with open(temporary, "wb") as file:
+                    for chunk in response.iter_content(256 * 1024):
+                        if (
+                            cancel_event is not None
+                            and cancel_event.is_set()
+                        ):
+                            raise OperationCancelled(
+                                "Скачивание отменено."
+                            )
+
+                        if not chunk:
+                            continue
+
+                        file.write(chunk)
+                        done += len(chunk)
+
+                        if progress is not None:
+                            progress(done, total, local.name)
+
+            os.replace(temporary, local)
+        except BaseException:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
         return local
 
-    def upload(self, local: Path, remote_dir: str = ""):
+    def upload(
+        self,
+        local: Path,
+        remote_dir: str = "",
+        remote_name=None,
+        progress=None,
+        cancel_event=None,
+    ):
         remote_dir = self._normalize_remote_path(remote_dir)
+        remote_name = remote_name or local.name
         self._cache.clear()
+        total = local.stat().st_size
+        sent = 0
 
-        with open(local, "rb") as file:
+        def chunks():
+            nonlocal sent
+
+            with open(local, "rb") as file:
+                while True:
+                    if (
+                        cancel_event is not None
+                        and cancel_event.is_set()
+                    ):
+                        raise OperationCancelled(
+                            "Загрузка отменена."
+                        )
+
+                    chunk = file.read(256 * 1024)
+
+                    if not chunk:
+                        break
+
+                    sent += len(chunk)
+
+                    if progress is not None:
+                        progress(sent, total, local.name)
+
+                    yield chunk
+
+        # Собираем multipart-поток вручную: requests.read() для файлов
+        # читает всё в память и не даёт показывать прогресс по частям.
+        boundary = f"----MyExplorer{uuid.uuid4().hex}"
+        safe_name = (
+            str(remote_name)
+            .replace("\\", "_")
+            .replace('"', "_")
+            .replace("\r", "")
+            .replace("\n", "")
+        )
+        header = (
+            f"--{boundary}\r\n"
+            "Content-Disposition: form-data; name=\"file\"; "
+            f"filename=\"{safe_name}\"\r\n"
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode("utf-8")
+        trailer = f"\r\n--{boundary}--\r\n".encode("ascii")
+
+        def body():
+            yield header
+            yield from chunks()
+            yield trailer
+
+        try:
             response = self.session.post(
                 f"{self.base}/api/upload",
                 params={"path": remote_dir},
-                files={"file": (local.name, file)},
+                data=body(),
+                headers={
+                    "Content-Type": (
+                        "multipart/form-data; "
+                        f"boundary={boundary}"
+                    ),
+                },
                 timeout=300,
             )
+        except Exception:
+            if (
+                cancel_event is not None
+                and cancel_event.is_set()
+            ):
+                raise OperationCancelled(
+                    "Загрузка отменена."
+                )
+            raise
 
         response.raise_for_status()
 
@@ -150,6 +270,36 @@ class CloudProvider(StorageProvider):
 
         response.raise_for_status()
 
+    def create_folder(self, rel_dir: str, name: str) -> str:
+        rel_dir = self._normalize_remote_path(rel_dir)
+        name = str(name or "").strip()
+
+        if (
+            not name
+            or name in {".", ".."}
+            or any(char in name for char in '<>:"/\\|?*')
+        ):
+            raise ValueError("Введите корректное имя папки.")
+
+        self._cache.clear()
+        existing = {
+            entry.name.casefold()
+            for entry in self.list_dir(rel_dir)
+        }
+
+        if name.casefold() in existing:
+            raise FileExistsError(
+                "Объект с таким именем уже существует."
+            )
+
+        target = (
+            f"{rel_dir}/{name}"
+            if rel_dir
+            else name
+        )
+        self.mkdir(target)
+        return name
+
     def delete(self, path: str):
         path = self._normalize_remote_path(path)
         self._cache.clear()
@@ -161,6 +311,24 @@ class CloudProvider(StorageProvider):
         )
 
         response.raise_for_status()
+
+    def copy(self, rel_path: str, destination_rel_dir: str = "") -> str:
+        path = self._normalize_remote_path(rel_path)
+        destination = self._normalize_remote_path(destination_rel_dir)
+        self._cache.clear()
+
+        response = self.session.post(
+            f"{self.base}/api/copy",
+            json={"path": path, "destination": destination},
+            timeout=300,
+        )
+        response.raise_for_status()
+        return str(
+            response.json().get(
+                "name",
+                PurePosixPath(path).name,
+            )
+        )
 
     def rename(self, rel_path: str, new_name: str) -> str:
         path = self._normalize_remote_path(rel_path)

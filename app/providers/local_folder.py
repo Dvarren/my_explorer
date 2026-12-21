@@ -27,6 +27,9 @@ class LocalFolderProvider(StorageProvider):
 
     @staticmethod
     def _is_link(path: Path) -> bool:
+        # Path.is_junction() появился только в Python 3.12. На Windows 10
+        # часто стоит более старый Python, поэтому определяем junction
+        # самостоятельно по атрибутам reparse-точки.
         try:
             if path.is_symlink():
                 return True
@@ -276,6 +279,29 @@ class LocalFolderProvider(StorageProvider):
         with target.open("xb"):
             pass
 
+    def create_folder(
+        self,
+        rel_dir: str,
+        name: str,
+    ):
+        name = self._validate_name(name)
+        folder = self._path(rel_dir)
+
+        if not folder.is_dir():
+            raise NotADirectoryError(
+                "Папка для создания не существует."
+            )
+
+        target = folder / name
+
+        if os.path.lexists(target):
+            raise FileExistsError(
+                "Объект с таким именем уже существует."
+            )
+
+        target.mkdir()
+        return name
+
     def delete(self, rel_path: str):
         target = self._path(rel_path)
 
@@ -381,6 +407,8 @@ class LocalFolderProvider(StorageProvider):
     def _free_name(
         folder: Path,
         name: str,
+        is_dir: bool = False,
+        label: str = " — копия",
     ) -> Path:
         target = folder / name
 
@@ -389,24 +417,24 @@ class LocalFolderProvider(StorageProvider):
 
         source_path = Path(name)
 
-        if source_path.suffix:
-            stem = source_path.stem
-            suffix = source_path.suffix
-        else:
+        if is_dir or not source_path.suffix:
             stem = name
             suffix = ""
+        else:
+            stem = source_path.stem
+            suffix = source_path.suffix
 
         number = 1
 
         while True:
-            label = (
-                " — копия"
+            marker = (
+                label
                 if number == 1
-                else f" — копия {number}"
+                else f"{label} {number}"
             )
 
             target = folder / (
-                f"{stem}{label}{suffix}"
+                f"{stem}{marker}{suffix}"
             )
 
             if not os.path.lexists(target):
@@ -487,13 +515,49 @@ class LocalFolderProvider(StorageProvider):
         new_name = self._validate_name(new_name)
         target = source.parent / new_name
 
-        if (
-            target.exists()
-            or os.path.lexists(target)
-        ):
-            raise FileExistsError(
-                "Объект с таким именем уже существует."
+        if target.exists() or os.path.lexists(target):
+            same_file = False
+
+            try:
+                same_file = (
+                    target.exists()
+                    and os.path.samefile(source, target)
+                )
+            except OSError:
+                same_file = False
+
+            if not same_file:
+                raise FileExistsError(
+                    "Объект с таким именем уже существует."
+                )
+
+            if source.name == new_name:
+                return new_name
+
+            # Windows не даёт сменить только регистр имени, пока существует
+            # старое имя. Переименовываем в два шага через временное имя.
+            temporary = source.with_name(
+                f".myexplorer-rename-{uuid.uuid4().hex}"
             )
+
+            while os.path.lexists(temporary):
+                temporary = source.with_name(
+                    f".myexplorer-rename-{uuid.uuid4().hex}"
+                )
+
+            source.rename(temporary)
+
+            try:
+                temporary.rename(target)
+            except OSError:
+                if (
+                    os.path.lexists(temporary)
+                    and not os.path.lexists(source)
+                ):
+                    temporary.rename(source)
+                raise
+
+            return new_name
 
         source.rename(target)
 
@@ -537,6 +601,9 @@ class LocalFolderProvider(StorageProvider):
             raise ValueError(
                 "Нельзя переместить папку внутрь неё самой."
             )
+
+        if destination == source.parent:
+            return source.name
 
         target = self._free_target(
             destination,
@@ -735,6 +802,8 @@ class LocalFolderProvider(StorageProvider):
         target = self._free_name(
             destination,
             name,
+            matches[0].is_dir(),
+            " — восстановлено",
         )
 
         shutil.move(

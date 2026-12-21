@@ -249,15 +249,31 @@ class MainWindow(QMainWindow):
             )
             return
 
+        trash_providers = [("Моя папка", provider)]
+        cloud = self.providers.get("cloud")
+
+        if (
+            isinstance(cloud, CloudProvider)
+            and cloud.base
+            and cloud.token
+        ):
+            trash_providers.append(("Облако", cloud))
+
         dialog = TrashDialog(
             provider,
             self,
+            providers=trash_providers,
         )
 
         dialog.exec()
 
+        current = self.browser_screen.provider
+
         if (
-            self.browser_screen.provider is provider
+            isinstance(
+                current,
+                (LocalFolderProvider, CloudProvider),
+            )
             and not self.browser_screen._global_search
         ):
             self.browser_screen.refresh()
@@ -293,6 +309,7 @@ class MainWindow(QMainWindow):
         cfg = load_config()
         dialog = SettingsDialog(local_folder=cfg["local_folder"], config=cfg, parent=self)
         if dialog.exec() != QDialog.DialogCode.Accepted: return
+        old_local = self.providers.get("local")
         try:
             new_provider = LocalFolderProvider(dialog.result_folder)
             save_config(dialog.result_config)
@@ -301,7 +318,16 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить настройки:\n{error}"); return
         self.providers["local"] = new_provider
         self.apply_preferences()
-        if isinstance(self.browser_screen.provider, LocalFolderProvider): self.browser_screen.open_provider(new_provider)
+        if old_local is not None and old_local.root == new_provider.root:
+            # Настройки вида не должны выбрасывать из текущей папки.
+            # BundledProvider тоже наследник LocalFolderProvider, но его
+            # подменять на «Мою папку» нельзя.
+            self.browser_screen.replace_provider(old_local, new_provider)
+        elif self.browser_screen.provider is old_local:
+            self.browser_screen.open_provider(new_provider)
+            if self.browser_screen._copy_provider is old_local:
+                self.browser_screen._copy_provider = None
+                self.browser_screen._copy_paths = []
 
     def open_settings_from_home(self):
         self.open_settings()

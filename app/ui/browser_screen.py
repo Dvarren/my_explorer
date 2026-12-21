@@ -1,4 +1,5 @@
 import json
+import threading
 from pathlib import PurePosixPath
 
 from PySide6.QtWidgets import (
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QAbstractItemView,
     QMenu,
+    QProgressDialog,
 )
 
 from PySide6.QtCore import (
@@ -38,6 +40,7 @@ from .preferences import (
 from .file_model import FileListModel
 from ..providers.local_folder import LocalFolderProvider
 from ..providers.cloud import CloudProvider
+from ..providers.transfer import transfer_entries
 
 
 BUTTON_STYLE = """
@@ -290,6 +293,10 @@ class FileListView(QListView):
 
 
 class BrowserScreen(QWidget):
+    _search_finished = Signal(object)
+    _operation_progress = Signal(object)
+    _operation_finished = Signal(object)
+
     def __init__(self, main_window):
         super().__init__()
 
@@ -306,6 +313,23 @@ class BrowserScreen(QWidget):
         self._search_query = ""
         self._global_search = False
         self._global_query = ""
+        self._search_generation = 0
+        self._search_cancel_event = None
+        self._search_in_progress = False
+        self._search_finished.connect(self._on_search_finished)
+
+        self._copy_mode = "copy"
+        self._operation_generation = 0
+        self._operation_in_progress = False
+        self._operation_cancel_event = None
+        self._operation_dialog = None
+        self._operation_callback = None
+        self._operation_progress.connect(
+            self._on_operation_progress
+        )
+        self._operation_finished.connect(
+            self._on_operation_finished
+        )
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
@@ -406,7 +430,9 @@ class BrowserScreen(QWidget):
         layout.addLayout(search_bar)
 
         self.btn_create = QPushButton("Создать файл")
+        self.btn_create_folder = QPushButton("Создать папку")
         self.btn_copy = QPushButton("Копировать")
+        self.btn_cut = QPushButton("Вырезать")
         self.btn_paste = QPushButton("Вставить")
         self.btn_delete = QPushButton("Удалить")
         self.btn_rename = QPushButton("Переименовать")
@@ -416,7 +442,9 @@ class BrowserScreen(QWidget):
 
         for button in (
             self.btn_create,
+            self.btn_create_folder,
             self.btn_copy,
+            self.btn_cut,
             self.btn_paste,
             self.btn_delete,
             self.btn_rename,
@@ -429,8 +457,14 @@ class BrowserScreen(QWidget):
         self.btn_create.clicked.connect(
             self._create_file
         )
+        self.btn_create_folder.clicked.connect(
+            self._create_folder
+        )
         self.btn_copy.clicked.connect(
             self._copy_selected
+        )
+        self.btn_cut.clicked.connect(
+            self._cut_selected
         )
         self.btn_paste.clicked.connect(
             self._paste
@@ -540,6 +574,54 @@ class BrowserScreen(QWidget):
         )
         self.paste_shortcut.activated.connect(
             self._paste
+        )
+
+        self.cut_shortcut = QShortcut(
+            QKeySequence("Ctrl+X"),
+            self.view,
+        )
+        self.cut_shortcut.activated.connect(
+            self._cut_selected
+        )
+
+        self.refresh_shortcut = QShortcut(
+            QKeySequence("F5"),
+            self.view,
+        )
+        self.refresh_shortcut.activated.connect(
+            self.refresh
+        )
+
+        self.select_all_shortcut = QShortcut(
+            QKeySequence("Ctrl+A"),
+            self.view,
+        )
+        self.select_all_shortcut.activated.connect(
+            self.view.selectAll
+        )
+
+        self.new_folder_shortcut = QShortcut(
+            QKeySequence("Ctrl+Shift+N"),
+            self.view,
+        )
+        self.new_folder_shortcut.activated.connect(
+            self._create_folder
+        )
+
+        self.open_shortcut = QShortcut(
+            QKeySequence("Return"),
+            self.view,
+        )
+        self.open_shortcut.activated.connect(
+            self._open_selected
+        )
+
+        self.back_shortcut = QShortcut(
+            QKeySequence("Backspace"),
+            self.view,
+        )
+        self.back_shortcut.activated.connect(
+            self._go_back
         )
 
         layout.addWidget(self.view, 1)
@@ -685,6 +767,7 @@ class BrowserScreen(QWidget):
             self._copy_provider is not None
             and self._copy_paths
         )
+        busy = self._operation_in_progress
 
         in_global_search = self._global_search
 
@@ -706,47 +789,70 @@ class BrowserScreen(QWidget):
         self.btn_create.setEnabled(
             is_local
             and not in_global_search
+            and not busy
+        )
+
+        self.btn_create_folder.setEnabled(
+            is_managed
+            and not in_global_search
+            and not busy
         )
 
         self.btn_copy.setEnabled(
-            is_local
+            is_managed
             and has_selection
             and not in_global_search
+            and not busy
+        )
+
+        self.btn_cut.setEnabled(
+            is_managed
+            and has_selection
+            and not in_global_search
+            and not busy
         )
 
         self.btn_paste.setEnabled(
-            is_local
+            is_managed
             and has_copy
             and not in_global_search
+            and not busy
         )
 
         self.btn_delete.setEnabled(
-            is_local
+            is_managed
             and has_selection
             and not in_global_search
+            and not busy
         )
 
         self.btn_rename.setEnabled(
             is_managed
             and only_one
             and not in_global_search
+            and not busy
         )
 
         self.btn_move.setEnabled(
             is_managed
             and has_selection
             and not in_global_search
+            and not busy
         )
 
         self.btn_trash.setEnabled(
             is_managed
             and has_selection
             and not in_global_search
+            and not busy
         )
 
         self.btn_refresh.setEnabled(
-            self.provider is not None
-            or self._global_search
+            not busy
+            and (
+                self.provider is not None
+                or self._global_search
+            )
         )
 
     def open_provider(
@@ -772,6 +878,8 @@ class BrowserScreen(QWidget):
         provider,
         path: str,
     ):
+        self._cancel_pending_search()
+
         self.provider = provider
         self.current_path = self._normalize_path(path)
 
@@ -813,12 +921,36 @@ class BrowserScreen(QWidget):
             path,
         )
 
+    def replace_provider(self, old_provider, new_provider):
+        """Заменяет провайдер после смены настроек, сохраняя место и поиск."""
+        changed_current = self.provider is old_provider
+
+        if changed_current:
+            self.provider = new_provider
+
+        if self._copy_provider is old_provider:
+            self._copy_provider = new_provider
+
+        self._history = [
+            (
+                new_provider if provider is old_provider else provider,
+                path,
+            )
+            for provider, path in self._history
+        ]
+
+        if changed_current:
+            self.refresh()
+        else:
+            self._update_buttons()
+
     def refresh(self):
         if self._global_search:
             self._run_global_search()
             return
 
         if self.provider is None:
+            self._cancel_pending_search()
             self.model.set_entries([])
             self._update_buttons()
             return
@@ -828,6 +960,13 @@ class BrowserScreen(QWidget):
                 self._search_query
             )
             return
+
+        self._cancel_pending_search()
+
+        if isinstance(self.provider, CloudProvider):
+            # Кнопка «Обновить» должна показать свежий список с сервера,
+            # а не закэшированный при первом открытии.
+            self.provider.invalidate_cache()
 
         self._update_path_edit()
 
@@ -994,6 +1133,45 @@ class BrowserScreen(QWidget):
 
         self._run_search(query)
 
+    def _cancel_pending_search(self):
+        self._search_generation += 1
+        self._search_in_progress = False
+
+        if self._search_cancel_event is not None:
+            self._search_cancel_event.set()
+            self._search_cancel_event = None
+
+    def _start_search_worker(self, work):
+        self._cancel_pending_search()
+
+        generation = self._search_generation
+        cancel_event = threading.Event()
+        self._search_cancel_event = cancel_event
+        self._search_in_progress = True
+
+        def runner():
+            results = None
+            error = None
+
+            try:
+                results = work(cancel_event)
+            except Exception as exc:
+                error = str(exc) or type(exc).__name__
+
+            try:
+                self._search_finished.emit(
+                    (generation, results, error)
+                )
+            except RuntimeError:
+                # Окно уже закрыто, показывать результат некуда.
+                pass
+
+        threading.Thread(
+            target=runner,
+            name="myexplorer-search",
+            daemon=True,
+        ).start()
+
     def _run_search(self, query: str):
         if self.provider is None:
             return
@@ -1001,6 +1179,7 @@ class BrowserScreen(QWidget):
         query = query.strip()
 
         if not query:
+            self._cancel_pending_search()
             self._search_query = ""
             self.model.set_show_paths(False)
             self.refresh()
@@ -1009,34 +1188,95 @@ class BrowserScreen(QWidget):
         self._global_search = False
         self._search_query = query
         self.model.set_show_paths(True)
+        self.model.set_entries([])
+        self._update_path_edit()
+        self.path_edit.setText(
+            self.path_edit.text() + " — идёт поиск…"
+        )
+        self.status_label.setText("Идёт поиск…")
+        self._update_buttons()
 
-        try:
-            results = self.provider.search(
+        provider = self.provider
+        start_path = self.current_path
+
+        def work(cancel_event):
+            return provider.search(
                 query,
-                self.current_path,
+                start_path,
+                cancel_event=cancel_event,
             )
 
-            self.model.set_entries(results)
+        self._start_search_worker(work)
 
+    def _on_search_finished(self, payload):
+        generation, results, error = payload
+
+        if generation != self._search_generation:
+            # Пользователь уже начал другой поиск или ушёл из папки.
+            return
+
+        self._search_in_progress = False
+        self._search_cancel_event = None
+
+        if self._global_search:
+            if error is not None:
+                self.model.set_entries([])
+                self._update_path_edit()
+                self.status_label.setText(
+                    f"Ошибка поиска: {error}"
+                )
+                self._update_buttons()
+                QMessageBox.critical(
+                    self,
+                    "Ошибка поиска",
+                    f"Не удалось выполнить поиск:\n{error}",
+                )
+                return
+
+            all_results, errors = results
+            self.model.set_show_paths(
+                True,
+                show_providers=True,
+            )
+            self.model.set_entries(all_results)
             self._update_path_edit()
-            self.path_edit.setText(
-                self.path_edit.text()
-                + f" — найдено: {len(results)}"
+
+            message = (
+                "Найдено во всех разделах: "
+                f"{len(all_results)}"
             )
 
-            self.status_label.setText(
-                f"Найдено: {len(results)}"
-            )
+            if errors:
+                message += (
+                    "\nНе удалось проверить: "
+                    + "; ".join(errors)
+                )
 
-        except Exception as error:
+            self.status_label.setText(message)
+            self._update_buttons()
+            return
+
+        if error is not None:
             self.model.set_entries([])
-
+            self._update_path_edit()
+            self.status_label.setText("Ошибка поиска")
+            self._update_buttons()
             QMessageBox.critical(
                 self,
                 "Ошибка поиска",
                 f"Не удалось выполнить поиск:\n{error}",
             )
+            return
 
+        self.model.set_entries(results)
+        self._update_path_edit()
+        self.path_edit.setText(
+            self.path_edit.text()
+            + f" — найдено: {len(results)}"
+        )
+        self.status_label.setText(
+            f"Найдено: {len(results)}"
+        )
         self._update_buttons()
 
     def open_global_search(self, query: str):
@@ -1058,61 +1298,233 @@ class BrowserScreen(QWidget):
         if not self._global_search:
             return
 
-        all_results = []
-        errors = []
-
-        providers = self.main_window.providers
-
+        query = self._global_query
         enabled_sources = self.main_window.config.get(
             "search_sources",
             {},
         )
-
-        for provider_id, provider in providers.items():
-            if not enabled_sources.get(provider_id, True):
-                continue
-
-            try:
-                results = provider.search(
-                    self._global_query,
-                    "",
-                )
-                all_results.extend(results)
-
-            except Exception as error:
-                errors.append(
-                    f"{provider.display_name}: {error}"
-                )
-
-        all_results.sort(
-            key=lambda entry: (
-                entry.provider_id,
-                not entry.is_dir,
-                entry.path.casefold(),
-            )
-        )
+        selected_providers = [
+            (provider_id, provider)
+            for provider_id, provider in self.main_window.providers.items()
+            if enabled_sources.get(provider_id, True)
+        ]
 
         self.model.set_show_paths(
             True,
             show_providers=True,
         )
-        self.model.set_entries(all_results)
-
+        self.model.set_entries([])
         self._update_path_edit()
-
-        message = (
-            "Найдено во всех разделах: "
-            f"{len(all_results)}"
+        self.status_label.setText(
+            "Идёт поиск по всем разделам…"
         )
+        self._update_buttons()
 
-        if errors:
-            message += (
-                "\nНе удалось проверить: "
-                + "; ".join(errors)
+        def work(cancel_event):
+            all_results = []
+            errors = []
+
+            for _provider_id, provider in selected_providers:
+                if cancel_event.is_set():
+                    return [], []
+
+                try:
+                    results = provider.search(
+                        query,
+                        "",
+                        cancel_event=cancel_event,
+                    )
+                except Exception as error:
+                    errors.append(
+                        f"{provider.display_name}: {error}"
+                    )
+                    continue
+
+                if cancel_event.is_set():
+                    return [], []
+
+                all_results.extend(results)
+
+            all_results.sort(
+                key=lambda entry: (
+                    entry.provider_id,
+                    not entry.is_dir,
+                    entry.path.casefold(),
+                )
             )
 
-        self.status_label.setText(message)
+            return all_results, errors
+
+        self._start_search_worker(work)
+
+    def _start_operation(self, title, label, work, on_finished):
+        if self._operation_in_progress:
+            QMessageBox.information(
+                self,
+                "Подождите",
+                "Другая операция ещё выполняется.",
+            )
+            return False
+
+        self._cancel_pending_search()
+        self._operation_generation += 1
+        generation = self._operation_generation
+        cancel_event = threading.Event()
+        self._operation_cancel_event = cancel_event
+        self._operation_in_progress = True
+        self._operation_callback = on_finished
+
+        dialog = QProgressDialog(label, "Отменить", 0, 0, self)
+        dialog.setWindowTitle(title)
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.setValue(0)
+        dialog.canceled.connect(cancel_event.set)
+        self._operation_dialog = dialog
         self._update_buttons()
+        dialog.show()
+
+        def report(done, total, text):
+            self._operation_progress.emit(
+                (generation, done, total, text)
+            )
+
+        def runner():
+            result = None
+            error = None
+
+            try:
+                result = work(cancel_event, report)
+            except Exception as exc:
+                error = str(exc) or type(exc).__name__
+
+            try:
+                self._operation_finished.emit(
+                    (generation, result, error)
+                )
+            except RuntimeError:
+                pass
+
+        threading.Thread(
+            target=runner,
+            name="myexplorer-file-operation",
+            daemon=True,
+        ).start()
+        return True
+
+    def _on_operation_progress(self, payload):
+        generation, done, total, text = payload
+        dialog = self._operation_dialog
+
+        if (
+            generation != self._operation_generation
+            or dialog is None
+        ):
+            return
+
+        if text:
+            dialog.setLabelText(text)
+
+        if total and total > 0:
+            value = int(
+                max(0, min(done, total)) * 1000 / total
+            )
+            dialog.setRange(0, 1000)
+            dialog.setValue(value)
+        else:
+            dialog.setRange(0, 0)
+
+    def _on_operation_finished(self, payload):
+        generation, result, error = payload
+
+        if generation != self._operation_generation:
+            return
+
+        dialog = self._operation_dialog
+        self._operation_dialog = None
+        self._operation_in_progress = False
+        self._operation_cancel_event = None
+        callback = self._operation_callback
+        self._operation_callback = None
+
+        if dialog is not None:
+            dialog.close()
+            dialog.deleteLater()
+
+        if error is not None:
+            self._update_buttons()
+            QMessageBox.critical(
+                self,
+                "Ошибка операции",
+                f"Не удалось выполнить операцию:\n{error}",
+            )
+            if self.provider is not None or self._global_search:
+                self.refresh()
+            return
+
+        if callback is not None:
+            callback(result)
+
+        self._update_buttons()
+
+    def _start_entry_operation(
+        self,
+        title: str,
+        label: str,
+        entries,
+        action,
+        on_finished,
+    ):
+        items = [
+            (entry.name, entry.path)
+            for entry in entries
+        ]
+
+        def work(cancel_event, report):
+            total = len(items)
+            report(0, total, label)
+            result = {
+                "completed": [],
+                "errors": [],
+                "cancelled": False,
+            }
+
+            for index, (name, path) in enumerate(items):
+                if cancel_event.is_set():
+                    result["cancelled"] = True
+                    break
+
+                try:
+                    value = action(path)
+                except Exception as exc:
+                    result["errors"].append(
+                        f"{name}: {exc}"
+                    )
+                else:
+                    result["completed"].append(
+                        {
+                            "name": name,
+                            "path": path,
+                            "value": value,
+                        }
+                    )
+
+                report(
+                    index + 1,
+                    total,
+                    f"{label}: {name}",
+                )
+
+            return result
+
+        return self._start_operation(
+            title,
+            label,
+            work,
+            on_finished,
+        )
 
     def _on_double_click(self, index):
         if not index.isValid():
@@ -1126,6 +1538,15 @@ class BrowserScreen(QWidget):
         if entry is None:
             return
 
+        self._open_entry(entry)
+
+    def _open_selected(self):
+        entries = self._selected_entries()
+
+        if entries:
+            self._open_entry(entries[0])
+
+    def _open_entry(self, entry):
         if self._global_search:
             provider = self.main_window.providers.get(
                 entry.provider_id
@@ -1137,7 +1558,7 @@ class BrowserScreen(QWidget):
             provider = self.provider
 
         if entry.is_dir:
-            self.open_provider(
+            self._navigate_to(
                 provider,
                 entry.path,
             )
@@ -1206,10 +1627,75 @@ class BrowserScreen(QWidget):
             f"Создан файл: {name}"
         )
 
-    def _copy_selected(self):
+    def _create_folder(self):
         if not isinstance(
             self.provider,
-            LocalFolderProvider,
+            (
+                LocalFolderProvider,
+                CloudProvider,
+            ),
+        ):
+            return
+
+        name, accepted = QInputDialog.getText(
+            self,
+            "Создать папку",
+            "Имя папки:",
+            text="Новая папка",
+        )
+
+        if not accepted:
+            return
+
+        name = name.strip()
+
+        if not name:
+            return
+
+        try:
+            self.provider.create_folder(
+                self.current_path,
+                name,
+            )
+
+        except FileExistsError:
+            QMessageBox.warning(
+                self,
+                "Папка уже существует",
+                "Файл или папка с таким именем "
+                "уже существует.",
+            )
+            return
+
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Ошибка",
+                f"Не удалось создать папку:\n{error}",
+            )
+            return
+
+        self._set_search_text("")
+        self._search_query = ""
+        self.refresh()
+
+        self.status_label.setText(
+            f"Создана папка: {name}"
+        )
+
+    def _copy_selected(self):
+        self._set_clipboard("copy")
+
+    def _cut_selected(self):
+        self._set_clipboard("move")
+
+    def _set_clipboard(self, mode: str):
+        if not isinstance(
+            self.provider,
+            (
+                LocalFolderProvider,
+                CloudProvider,
+            ),
         ):
             return
 
@@ -1223,60 +1709,112 @@ class BrowserScreen(QWidget):
             entry.path
             for entry in entries
         ]
+        self._copy_mode = mode
 
-        self.status_label.setText(
-            f"Выбрано объектов для копирования: "
-            f"{len(entries)}. Перейдите в папку "
-            "назначения и нажмите «Вставить»."
-        )
+        if mode == "move":
+            self.status_label.setText(
+                f"Выбрано объектов для перемещения: "
+                f"{len(entries)}. Перейдите в папку "
+                "назначения и нажмите «Вставить»."
+            )
+        else:
+            self.status_label.setText(
+                f"Выбрано объектов для копирования: "
+                f"{len(entries)}. Перейдите в папку "
+                "назначения и нажмите «Вставить»."
+            )
 
         self._update_buttons()
 
     def _paste(self):
+        if self._operation_in_progress:
+            return
+
+        destination_provider = self.provider
+
         if not isinstance(
-            self.provider,
-            LocalFolderProvider,
+            destination_provider,
+            (
+                LocalFolderProvider,
+                CloudProvider,
+            ),
         ):
             return
 
+        source_provider = self._copy_provider
+
         if (
-            self._copy_provider is None
+            not isinstance(
+                source_provider,
+                (
+                    LocalFolderProvider,
+                    CloudProvider,
+                ),
+            )
             or not self._copy_paths
         ):
             return
 
-        copied_names = []
-        errors = []
+        source_paths = list(self._copy_paths)
+        destination_dir = self.current_path
+        move = self._copy_mode == "move"
+        title = "Перемещение" if move else "Копирование"
+        label = "Перемещение…" if move else "Копирование…"
 
-        for path in list(self._copy_paths):
-            try:
-                copied_names.append(
-                    self._copy_provider.copy_to(
-                        path,
-                        self.provider,
-                        self.current_path,
-                    )
+        def work(cancel_event, report):
+            return transfer_entries(
+                source_provider,
+                source_paths,
+                destination_provider,
+                destination_dir,
+                move=move,
+                progress=report,
+                cancel_event=cancel_event,
+            )
+
+        def finish(result):
+            completed = result.get("completed", [])
+            errors = result.get("errors", [])
+            cancelled = bool(result.get("cancelled"))
+            count = len(completed)
+
+            if move and completed:
+                self._copy_provider = None
+                self._copy_paths = []
+                self._copy_mode = "copy"
+
+            self._set_search_text("")
+            self._search_query = ""
+            self.refresh()
+
+            if cancelled:
+                self.status_label.setText(
+                    "Операция отменена. "
+                    f"Обработано объектов: {count}"
+                )
+            elif move:
+                self.status_label.setText(
+                    f"Перемещено объектов: {count}"
+                )
+            else:
+                self.status_label.setText(
+                    f"Скопировано объектов: {count}"
                 )
 
-            except Exception as error:
-                errors.append(str(error))
+            if errors:
+                QMessageBox.warning(
+                    self,
+                    (
+                        "Ошибка перемещения"
+                        if move
+                        else "Ошибка копирования"
+                    ),
+                    "\n".join(errors),
+                )
 
-        self._set_search_text("")
-        self._search_query = ""
-        self.refresh()
+            self._update_buttons()
 
-        if copied_names:
-            self.status_label.setText(
-                f"Скопировано объектов: "
-                f"{len(copied_names)}"
-            )
-
-        if errors:
-            QMessageBox.warning(
-                self,
-                "Ошибка копирования",
-                "\n".join(errors),
-            )
+        self._start_operation(title, label, work, finish)
 
     def _rename_selected(self):
         if not isinstance(
@@ -1361,35 +1899,45 @@ class BrowserScreen(QWidget):
             return
 
         destination = destination.strip()
-        errors = []
-        moved = 0
+        provider = self.provider
 
-        for entry in entries:
-            try:
-                self.provider.move(
-                    entry.path,
-                    destination,
+        def action(path):
+            return provider.move(path, destination)
+
+        def finish(result):
+            completed = result.get("completed", [])
+            errors = result.get("errors", [])
+            cancelled = bool(result.get("cancelled"))
+            count = len(completed)
+
+            self.refresh()
+
+            if cancelled:
+                self.status_label.setText(
+                    "Перемещение отменено. "
+                    f"Обработано объектов: {count}"
                 )
-                moved += 1
-
-            except Exception as error:
-                errors.append(
-                    f"{entry.name}: {error}"
+            elif count or not errors:
+                self.status_label.setText(
+                    f"Перемещено объектов: {count}"
                 )
 
-        self.refresh()
+            if errors:
+                QMessageBox.warning(
+                    self,
+                    "Ошибка перемещения",
+                    "\n".join(errors),
+                )
 
-        if moved:
-            self.status_label.setText(
-                f"Перемещено объектов: {moved}"
-            )
+            self._update_buttons()
 
-        if errors:
-            QMessageBox.warning(
-                self,
-                "Ошибка перемещения",
-                "\n".join(errors),
-            )
+        self._start_entry_operation(
+            "Перемещение",
+            "Перемещение",
+            entries,
+            action,
+            finish,
+        )
 
     def _trash_selected(self):
         if not isinstance(
@@ -1424,39 +1972,53 @@ class BrowserScreen(QWidget):
         if answer != QMessageBox.StandardButton.Yes:
             return
 
-        errors = []
-        moved = 0
+        provider = self.provider
 
-        for entry in entries:
-            try:
-                self.provider.trash(
-                    entry.path
+        def action(path):
+            return provider.trash(path)
+
+        def finish(result):
+            completed = result.get("completed", [])
+            errors = result.get("errors", [])
+            cancelled = bool(result.get("cancelled"))
+            count = len(completed)
+
+            self.refresh()
+
+            if cancelled:
+                self.status_label.setText(
+                    "Операция отменена. "
+                    f"В корзину перемещено: {count}"
                 )
-                moved += 1
-
-            except Exception as error:
-                errors.append(
-                    f"{entry.name}: {error}"
+            elif count or not errors:
+                self.status_label.setText(
+                    f"Перемещено в корзину: {count}"
                 )
 
-        self.refresh()
+            if errors:
+                QMessageBox.warning(
+                    self,
+                    "Ошибка корзины",
+                    "\n".join(errors),
+                )
 
-        if moved:
-            self.status_label.setText(
-                f"Перемещено в корзину: {moved}"
-            )
+            self._update_buttons()
 
-        if errors:
-            QMessageBox.warning(
-                self,
-                "Ошибка корзины",
-                "\n".join(errors),
-            )
+        self._start_entry_operation(
+            "Перемещение в корзину",
+            "Перемещение в корзину",
+            entries,
+            action,
+            finish,
+        )
 
     def _delete_selected(self):
         if not isinstance(
             self.provider,
-            LocalFolderProvider,
+            (
+                LocalFolderProvider,
+                CloudProvider,
+            ),
         ):
             return
 
@@ -1484,47 +2046,62 @@ class BrowserScreen(QWidget):
         if answer != QMessageBox.StandardButton.Yes:
             return
 
-        errors = []
-        deleted_paths = []
+        provider = self.provider
 
-        for entry in entries:
-            try:
-                self.provider.delete(
-                    entry.path
+        def action(path):
+            return provider.delete(path)
+
+        def finish(result):
+            completed = result.get("completed", [])
+            errors = result.get("errors", [])
+            cancelled = bool(result.get("cancelled"))
+            count = len(completed)
+
+            if self._copy_provider is provider:
+                for item in completed:
+                    deleted = PurePosixPath(item["path"])
+                    self._copy_paths = [
+                        path
+                        for path in self._copy_paths
+                        if (
+                            PurePosixPath(path) != deleted
+                            and deleted
+                            not in PurePosixPath(path).parents
+                        )
+                    ]
+
+                if not self._copy_paths:
+                    self._copy_provider = None
+                    self._copy_mode = "copy"
+
+            self.refresh()
+
+            if cancelled:
+                self.status_label.setText(
+                    "Удаление отменено. "
+                    f"Удалено объектов: {count}"
                 )
-                deleted_paths.append(entry.path)
-
-            except Exception as error:
-                errors.append(
-                    f"{entry.name}: {error}"
+            elif count or not errors:
+                self.status_label.setText(
+                    f"Удалено объектов: {count}"
                 )
 
-        for deleted_path in deleted_paths:
-            deleted = PurePosixPath(
-                deleted_path
-            )
-
-            self._copy_paths = [
-                path
-                for path in self._copy_paths
-                if (
-                    PurePosixPath(path) != deleted
-                    and deleted
-                    not in PurePosixPath(path).parents
+            if errors:
+                QMessageBox.warning(
+                    self,
+                    "Ошибка удаления",
+                    "\n".join(errors),
                 )
-            ]
 
-        if not self._copy_paths:
-            self._copy_provider = None
+            self._update_buttons()
 
-        self.refresh()
-
-        if errors:
-            QMessageBox.warning(
-                self,
-                "Ошибка удаления",
-                "\n".join(errors),
-            )
+        self._start_entry_operation(
+            "Удаление",
+            "Удаление",
+            entries,
+            action,
+            finish,
+        )
 
     def _show_context_menu(self, position):
         index = self.view.indexAt(position)
@@ -1546,11 +2123,17 @@ class BrowserScreen(QWidget):
 
         menu = QMenu(self)
 
+        create_folder_action = menu.addAction(
+            "Создать папку"
+        )
         create_action = menu.addAction(
             "Создать файл"
         )
         copy_action = menu.addAction(
             "Копировать"
+        )
+        cut_action = menu.addAction(
+            "Вырезать"
         )
         paste_action = menu.addAction(
             "Вставить"
@@ -1592,45 +2175,63 @@ class BrowserScreen(QWidget):
         )
 
         is_global = self._global_search
+        busy = self._operation_in_progress
+
+        create_folder_action.setEnabled(
+            is_managed and not is_global and not busy
+        )
 
         create_action.setEnabled(
-            is_local and not is_global
+            is_local and not is_global and not busy
         )
 
         copy_action.setEnabled(
-            is_local
+            is_managed
             and has_selection
             and not is_global
+            and not busy
+        )
+
+        cut_action.setEnabled(
+            is_managed
+            and has_selection
+            and not is_global
+            and not busy
         )
 
         paste_action.setEnabled(
-            is_local
+            is_managed
             and bool(self._copy_paths)
             and not is_global
+            and not busy
         )
 
         delete_action.setEnabled(
-            is_local
+            is_managed
             and has_selection
             and not is_global
+            and not busy
         )
 
         rename_action.setEnabled(
             is_managed
             and only_one
             and not is_global
+            and not busy
         )
 
         move_action.setEnabled(
             is_managed
             and has_selection
             and not is_global
+            and not busy
         )
 
         trash_action.setEnabled(
             is_managed
             and has_selection
             and not is_global
+            and not busy
         )
         menu.setStyleSheet("""
             QMenu {
@@ -1663,11 +2264,17 @@ class BrowserScreen(QWidget):
             )
         )
 
-        if chosen_action == create_action:
+        if chosen_action == create_folder_action:
+            self._create_folder()
+
+        elif chosen_action == create_action:
             self._create_file()
 
         elif chosen_action == copy_action:
             self._copy_selected()
+
+        elif chosen_action == cut_action:
+            self._cut_selected()
 
         elif chosen_action == paste_action:
             self._paste()

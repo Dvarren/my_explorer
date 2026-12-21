@@ -7,15 +7,22 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPushButton,
     QMessageBox,
+    QComboBox,
 )
 from PySide6.QtCore import Qt
 
 
 class TrashDialog(QDialog):
-    def __init__(self, provider, parent=None):
+    def __init__(
+        self,
+        provider,
+        parent=None,
+        providers=None,
+    ):
         super().__init__(parent)
 
-        self.provider = provider
+        self.providers = list(providers or [("Моя папка", provider)])
+        self.provider = self.providers[0][1]
 
         self.setWindowTitle("Корзина")
         self.resize(650, 500)
@@ -34,6 +41,20 @@ class TrashDialog(QDialog):
         """)
 
         layout.addWidget(title)
+
+        if len(self.providers) > 1:
+            self.provider_combo = QComboBox()
+            self.provider_combo.setStyleSheet(
+                "font-size: 15px; padding: 4px;"
+            )
+            for label, _provider in self.providers:
+                self.provider_combo.addItem(label)
+            self.provider_combo.currentIndexChanged.connect(
+                self._provider_changed
+            )
+            layout.addWidget(self.provider_combo)
+        else:
+            self.provider_combo = None
 
         self.list_widget = QListWidget()
         self.list_widget.setSelectionMode(
@@ -128,6 +149,11 @@ class TrashDialog(QDialog):
         )
 
         self._refresh()
+
+    def _provider_changed(self, index):
+        if 0 <= index < len(self.providers):
+            self.provider = self.providers[index][1]
+            self._refresh()
 
     def _refresh(self):
         self.list_widget.clear()
