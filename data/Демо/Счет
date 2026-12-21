@@ -1,0 +1,178 @@
+import math
+import tkinter as tk
+
+COLORS = {
+    "num": ("#2d2f3a", "#3b3e4d"),
+    "func": ("#4a4d5c", "#5e6275"),
+    "op": ("#ff9f0a", "#ffb340"),
+    "eq": ("#34c759", "#5dd87b"),
+}
+
+LAYOUT = [
+    ["C", "x²", "√", "÷"],
+    ["7", "8", "9", "×"],
+    ["4", "5", "6", "−"],
+    ["1", "2", "3", "+"],
+    ["0", ".", "="],
+]
+
+KINDS = {"C": "func", "x²": "func", "√": "func",
+         "÷": "op", "×": "op", "−": "op", "+": "op", "=": "eq"}
+
+OPERATIONS = {
+    "+": lambda a, b: a + b,
+    "−": lambda a, b: a - b,
+    "×": lambda a, b: a * b,
+    "÷": lambda a, b: a / b,
+}
+
+KEYBOARD = {"*": "×", "/": "÷", "-": "−", "+": "+", "=": "=", "\r": "="}
+
+
+def fmt(value):
+    if value == int(value) and abs(value) < 1e15:
+        return str(int(value))
+    return f"{value:.10g}"
+
+
+class Calculator(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("Калькулятор")
+        self.configure(bg="#1e1f26", padx=16, pady=16)
+        self.resizable(False, False)
+        self.screen = tk.StringVar()
+        self.history = tk.StringVar()
+        self.build()
+        self.reset()
+        self.bind("<Key>", self.on_key)
+
+    def build(self):
+        tk.Label(self, textvariable=self.history, anchor="e", bg="#1e1f26",
+                 fg="#8e8e93", font=("Segoe UI", 12)).grid(row=0, column=0, columnspan=4, sticky="ew")
+        tk.Label(self, textvariable=self.screen, anchor="e", bg="#1e1f26",
+                 fg="white", font=("Segoe UI", 36, "bold")).grid(row=1, column=0, columnspan=4, sticky="ew", pady=(0, 12))
+        for column in range(4):
+            self.grid_columnconfigure(column, uniform="cols")
+        for row, keys in enumerate(LAYOUT, start=2):
+            column = 0
+            for key in keys:
+                span = 2 if key == "0" else 1
+                self.make_button(key).grid(row=row, column=column, columnspan=span,
+                                           sticky="nsew", padx=4, pady=4)
+                column += span
+
+    def make_button(self, key):
+        color, hover = COLORS[KINDS.get(key, "num")]
+        button = tk.Button(self, text=key, width=5, height=2, bg=color, fg="white",
+                           activebackground=hover, activeforeground="white",
+                           relief="flat", bd=0, cursor="hand2", font=("Segoe UI", 16),
+                           command=lambda: self.click(key))
+        button.bind("<Enter>", lambda event: button.configure(bg=hover))
+        button.bind("<Leave>", lambda event: button.configure(bg=color))
+        return button
+
+    def reset(self):
+        self.current = "0"
+        self.stored = None
+        self.operator = None
+        self.fresh = True
+        self.history.set("")
+        self.screen.set(self.current)
+
+    def fail(self):
+        self.reset()
+        self.current = "Ошибка"
+        self.screen.set(self.current)
+
+    def click(self, key):
+        if self.current == "Ошибка":
+            self.reset()
+        if key.isdigit() or key == ".":
+            self.add_char(key)
+        elif key in OPERATIONS:
+            self.choose(key)
+        elif key == "=":
+            self.equals()
+        elif key == "C":
+            self.reset()
+        else:
+            self.unary(key)
+
+    def add_char(self, key):
+        if self.fresh:
+            self.current = "0." if key == "." else key
+            self.fresh = False
+        elif key != "." or "." not in self.current:
+            self.current = key if self.current == "0" and key != "." else self.current + key
+        self.screen.set(self.current)
+
+    def calculate(self):
+        try:
+            result = OPERATIONS[self.operator](self.stored, float(self.current))
+            text = fmt(result)
+        except (ZeroDivisionError, OverflowError):
+            self.fail()
+            return False
+        self.current = text
+        return True
+
+    def choose(self, key):
+        if self.operator and not self.fresh and not self.calculate():
+            return
+        self.stored = float(self.current)
+        self.operator = key
+        self.fresh = True
+        self.history.set(f"{fmt(self.stored)} {key}")
+        self.screen.set(self.current)
+
+    def equals(self):
+        if not self.operator:
+            return
+        left, right = fmt(self.stored), self.current
+        if self.calculate():
+            self.history.set(f"{left} {self.operator} {right} =")
+            self.operator = None
+            self.stored = None
+            self.fresh = True
+            self.screen.set(self.current)
+
+    def unary(self, key):
+        value = float(self.current)
+        try:
+            if key == "√":
+                if value < 0:
+                    raise ValueError
+                result = math.sqrt(value)
+                label = f"√({fmt(value)})"
+            else:
+                result = value ** 2
+                label = f"({fmt(value)})²"
+            text = fmt(result)
+        except (ValueError, OverflowError):
+            self.fail()
+            return
+        if not self.operator:
+            self.history.set(label)
+        self.current = text
+        self.fresh = True
+        self.screen.set(self.current)
+
+    def backspace(self):
+        if not self.fresh:
+            self.current = self.current[:-1] or "0"
+            self.screen.set(self.current)
+
+    def on_key(self, event):
+        if event.char in tuple("0123456789."):
+            self.click(event.char)
+        elif event.char in KEYBOARD:
+            self.click(KEYBOARD[event.char])
+        elif event.keysym == "Escape":
+            self.click("C")
+        elif event.keysym == "BackSpace":
+            self.backspace()
+
+
+if __name__ == "__main__":
+    Calculator().mainloop()

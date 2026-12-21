@@ -37,6 +37,10 @@ class CloudProvider(StorageProvider):
         self._active_local_path = None
         self._active_remote_path = None
 
+    def invalidate_cache(self):
+        """Сбрасывает кэш, чтобы «Обновить» показало актуальные данные."""
+        self._cache.clear()
+
     @staticmethod
     def _normalize_remote_path(path: str) -> str:
         value = str(path or "").replace("\\", "/").strip("/")
@@ -51,8 +55,11 @@ class CloudProvider(StorageProvider):
             return False
 
         try:
+            # /api/status не проверяет токен, поэтому для ping берём
+            # защищённый список корня: так неверный токен не пройдёт проверку.
             response = self.session.get(
-                f"{self.base}/api/status",
+                f"{self.base}/api/list",
+                params={"path": ""},
                 timeout=5,
             )
             return response.ok
@@ -119,6 +126,7 @@ class CloudProvider(StorageProvider):
 
     def upload(self, local: Path, remote_dir: str = ""):
         remote_dir = self._normalize_remote_path(remote_dir)
+        self._cache.clear()
 
         with open(local, "rb") as file:
             response = self.session.post(
@@ -129,10 +137,10 @@ class CloudProvider(StorageProvider):
             )
 
         response.raise_for_status()
-        self._cache.clear()
 
     def mkdir(self, path: str):
         path = self._normalize_remote_path(path)
+        self._cache.clear()
 
         response = self.session.post(
             f"{self.base}/api/mkdir",
@@ -141,10 +149,10 @@ class CloudProvider(StorageProvider):
         )
 
         response.raise_for_status()
-        self._cache.clear()
 
     def delete(self, path: str):
         path = self._normalize_remote_path(path)
+        self._cache.clear()
 
         response = self.session.delete(
             f"{self.base}/api/delete",
@@ -153,7 +161,94 @@ class CloudProvider(StorageProvider):
         )
 
         response.raise_for_status()
+
+    def rename(self, rel_path: str, new_name: str) -> str:
+        path = self._normalize_remote_path(rel_path)
         self._cache.clear()
+
+        response = self.session.post(
+            f"{self.base}/api/rename",
+            json={"path": path, "name": new_name},
+            timeout=15,
+        )
+        response.raise_for_status()
+        return str(response.json().get("name", new_name))
+
+    def move(
+        self,
+        rel_path: str,
+        destination_rel_dir: str = "",
+    ) -> str:
+        path = self._normalize_remote_path(rel_path)
+        destination = self._normalize_remote_path(destination_rel_dir)
+        self._cache.clear()
+
+        response = self.session.post(
+            f"{self.base}/api/move",
+            json={"path": path, "destination": destination},
+            timeout=30,
+        )
+        response.raise_for_status()
+        return str(
+            response.json().get(
+                "name",
+                PurePosixPath(path).name,
+            )
+        )
+
+    def trash(self, rel_path: str) -> str:
+        path = self._normalize_remote_path(rel_path)
+        self._cache.clear()
+
+        response = self.session.post(
+            f"{self.base}/api/trash",
+            json={"path": path},
+            timeout=15,
+        )
+        response.raise_for_status()
+        return str(response.json().get("id", ""))
+
+    def list_trash(self) -> list[dict]:
+        response = self.session.get(
+            f"{self.base}/api/trash",
+            timeout=15,
+        )
+        response.raise_for_status()
+
+        items = response.json().get("items", [])
+        result = [
+            item for item in items if isinstance(item, dict)
+        ]
+        result.sort(
+            key=lambda item: str(item.get("name", "")).casefold()
+        )
+        return result
+
+    def restore(self, item_id: str) -> str:
+        self._cache.clear()
+
+        response = self.session.post(
+            f"{self.base}/api/trash/restore",
+            json={"id": item_id},
+            timeout=30,
+        )
+        response.raise_for_status()
+        return str(response.json().get("name", ""))
+
+    def permanent_delete(self, item_id: str):
+        response = self.session.post(
+            f"{self.base}/api/trash/permanent-delete",
+            json={"id": item_id},
+            timeout=30,
+        )
+        response.raise_for_status()
+
+    def empty_trash(self):
+        response = self.session.delete(
+            f"{self.base}/api/trash",
+            timeout=30,
+        )
+        response.raise_for_status()
 
     def open_file(self, rel_path: str):
         rel_path = self._normalize_remote_path(rel_path)

@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 
@@ -8,6 +8,7 @@ class FileEntry:
     path: str
     name: str
     is_dir: bool
+    is_link: bool = field(default=False, compare=False, repr=False)
 
 
 class StorageProvider:
@@ -47,13 +48,17 @@ class StorageProvider:
 
             visited.add(current_path)
 
-            entries = self.list_dir(current_path)
+            try:
+                entries = self.list_dir(current_path)
+            except OSError:
+                if current_path == root:
+                    raise
+                continue
 
             for entry in entries:
                 if query in entry.name.casefold():
                     results.append(entry)
-
-                if entry.is_dir:
+                if entry.is_dir and not entry.is_link:
                     child_path = normalize(entry.path)
 
                     if child_path not in visited:

@@ -1,4 +1,5 @@
 import os
+import stat
 import shutil
 import json
 import uuid
@@ -26,13 +27,28 @@ class LocalFolderProvider(StorageProvider):
 
     @staticmethod
     def _is_link(path: Path) -> bool:
-        is_junction = getattr(
-            path,
-            "is_junction",
-            lambda: False,
-        )
+        try:
+            if path.is_symlink():
+                return True
 
-        return path.is_symlink() or is_junction()
+            is_junction = getattr(path, "is_junction", None)
+
+            if callable(is_junction) and is_junction():
+                return True
+
+            info = path.lstat()
+        except OSError:
+            return False
+
+        attributes = getattr(info, "st_file_attributes", 0)
+        reparse_tag = getattr(info, "st_reparse_tag", 0)
+
+        return bool(
+            attributes
+            & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+            and reparse_tag
+            == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
+        )
 
     def _path(self, rel_path: str = "") -> Path:
         relative = Path(rel_path)
@@ -137,19 +153,33 @@ class LocalFolderProvider(StorageProvider):
                 "Выбранная папка не существует."
             )
 
-        children = sorted(
-            (
-                item
-                for item in base.iterdir()
-                if not (
-                    base == self.root
-                    and item.name == self.TRASH_DIR_NAME
+        children = []
+
+        for child in base.iterdir():
+            if (
+                base == self.root
+                and child.name == self.TRASH_DIR_NAME
+            ):
+                continue
+
+            try:
+                is_dir = child.is_dir()
+            except OSError:
+                is_dir = False
+
+            children.append(
+                (
+                    child,
+                    is_dir,
+                    is_dir and self._is_link(child),
                 )
-            ),
+            )
+
+        children.sort(
             key=lambda item: (
-                not item.is_dir(),
-                item.name.casefold(),
-            ),
+                not item[1],
+                item[0].name.casefold(),
+            )
         )
 
         return [
@@ -159,9 +189,10 @@ class LocalFolderProvider(StorageProvider):
                     self.root
                 ).as_posix(),
                 name=child.name,
-                is_dir=child.is_dir(),
+                is_dir=is_dir,
+                is_link=is_link,
             )
-            for child in children
+            for child, is_dir, is_link in children
         ]
 
     @staticmethod
