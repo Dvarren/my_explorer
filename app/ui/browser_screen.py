@@ -37,6 +37,7 @@ from .preferences import (
 
 from .file_model import FileListModel
 from .trash_dialog import ConfirmDialog, InfoDialog, InputDialog
+from ..providers.base import FileEntry
 from ..providers.local_folder import LocalFolderProvider
 from ..providers.cloud import CloudProvider
 from ..providers.transfer import transfer_entries
@@ -69,7 +70,7 @@ BUTTON_STYLE = """
 class FileListView(QListView):
     drop_requested = Signal(object, object)
 
-    MIME_TYPE = "application/x-myexplorer-local-items"
+    MIME_TYPE = "application/x-myexplorer-items"
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -77,6 +78,7 @@ class FileListView(QListView):
         self._drag_start_position = None
 
         self.can_drag_items = lambda: False
+        self.can_drop_items = lambda paths, target: True
 
         self.setSelectionMode(
             QAbstractItemView.SelectionMode.ExtendedSelection
@@ -187,6 +189,35 @@ class FileListView(QListView):
             )
         )
 
+    @classmethod
+    def _paths_from_mime(cls, mime_data):
+        try:
+            raw_data = bytes(
+                mime_data.data(cls.MIME_TYPE)
+            )
+            paths = json.loads(
+                raw_data.decode("utf-8")
+            )
+        except (
+            AttributeError,
+            ValueError,
+            UnicodeDecodeError,
+            TypeError,
+        ):
+            return None
+
+        if (
+            not isinstance(paths, list)
+            or not paths
+            or not all(
+                isinstance(path, str)
+                for path in paths
+            )
+        ):
+            return None
+
+        return paths
+
     def dragEnterEvent(self, event):
         if not self._accepts_drag(event):
             event.ignore()
@@ -209,6 +240,12 @@ class FileListView(QListView):
             event.ignore()
             return
 
+        paths = self._paths_from_mime(event.mimeData())
+
+        if paths is None:
+            event.ignore()
+            return
+
         target_entry = self.model().data(
             index,
             FileListModel.EntryRole,
@@ -217,6 +254,7 @@ class FileListView(QListView):
         if (
             target_entry is None
             or not target_entry.is_dir
+            or not self.can_drop_items(paths, target_entry)
         ):
             event.ignore()
             return
@@ -231,33 +269,9 @@ class FileListView(QListView):
             event.ignore()
             return
 
-        try:
-            raw_data = bytes(
-                event.mimeData().data(
-                    self.MIME_TYPE
-                )
-            )
+        paths = self._paths_from_mime(event.mimeData())
 
-            paths = json.loads(
-                raw_data.decode("utf-8")
-            )
-
-        except (
-            ValueError,
-            UnicodeDecodeError,
-            TypeError,
-        ):
-            event.ignore()
-            return
-
-        if (
-            not isinstance(paths, list)
-            or not paths
-            or not all(
-                isinstance(path, str)
-                for path in paths
-            )
-        ):
+        if paths is None:
             event.ignore()
             return
 
@@ -276,6 +290,7 @@ class FileListView(QListView):
         if (
             target_entry is None
             or not target_entry.is_dir
+            or not self.can_drop_items(paths, target_entry)
         ):
             event.ignore()
             return
@@ -492,11 +507,16 @@ class BrowserScreen(QWidget):
         self.view.can_drag_items = lambda: (
             isinstance(
                 self.provider,
-                LocalFolderProvider,
+                (
+                    LocalFolderProvider,
+                    CloudProvider,
+                ),
             )
             and not self._global_search
             and not self._search_query
+            and not self._operation_in_progress
         )
+        self.view.can_drop_items = self._can_drop_on
 
         self.view.drop_requested.connect(
             self._drop_items
@@ -745,11 +765,6 @@ class BrowserScreen(QWidget):
         return entries[0]
 
     def _update_buttons(self, *_):
-        is_local = isinstance(
-            self.provider,
-            LocalFolderProvider,
-        )
-
         is_managed = isinstance(
             self.provider,
             (
@@ -2153,11 +2168,6 @@ class BrowserScreen(QWidget):
         has_selection = bool(entries)
         only_one = len(entries) == 1
 
-        is_local = isinstance(
-            self.provider,
-            LocalFolderProvider,
-        )
-
         is_managed = isinstance(
             self.provider,
             (
@@ -2286,14 +2296,57 @@ class BrowserScreen(QWidget):
         elif chosen_action == refresh_action:
             self.refresh()
 
+    def _can_drop_on(self, source_paths, target_entry):
+        if (
+            self._operation_in_progress
+            or self._global_search
+            or self._search_query
+        ):
+            return False
+
+        if not isinstance(
+            self.provider,
+            (
+                LocalFolderProvider,
+                CloudProvider,
+            ),
+        ):
+            return False
+
+        if target_entry is None or not target_entry.is_dir:
+            return False
+
+        destination = PurePosixPath(target_entry.path)
+        can_move = False
+
+        for path in source_paths or []:
+            source = PurePosixPath(path)
+
+            # Нельзя бросить папку в саму себя или в её подпапку.
+            if (
+                source == destination
+                or source in destination.parents
+            ):
+                return False
+
+            if source.parent != destination:
+                can_move = True
+
+        return can_move
+
     def _drop_items(
         self,
         source_paths,
         target_index,
     ):
+        provider = self.provider
+
         if not isinstance(
-            self.provider,
-            LocalFolderProvider,
+            provider,
+            (
+                LocalFolderProvider,
+                CloudProvider,
+            ),
         ):
             return
 
@@ -2311,78 +2364,110 @@ class BrowserScreen(QWidget):
         if (
             target_entry is None
             or not target_entry.is_dir
+            or not self._can_drop_on(
+                source_paths,
+                target_entry,
+            )
         ):
             return
 
         destination = target_entry.path
-
         source_paths = list(
             dict.fromkeys(source_paths)
         )
-
         selected_paths = {
             PurePosixPath(path)
             for path in source_paths
         }
-
+        destination_path = PurePosixPath(destination)
+        errors = []
         paths_to_move = []
 
         for path in source_paths:
             current_path = PurePosixPath(path)
 
+            # Если выделены папка и файл внутри неё, переносим только папку.
             has_selected_parent = any(
                 parent in selected_paths
                 for parent in current_path.parents
             )
 
-            if not has_selected_parent:
-                paths_to_move.append(path)
+            if has_selected_parent:
+                continue
 
-        destination_path = PurePosixPath(
-            destination
-        )
-
-        errors = []
-        moved = 0
-
-        for path in paths_to_move:
-            source_path = PurePosixPath(path)
-
-            if source_path.parent == destination_path:
+            if current_path.parent == destination_path:
                 continue
 
             if (
-                source_path == destination_path
-                or source_path in destination_path.parents
+                current_path == destination_path
+                or current_path in destination_path.parents
             ):
                 errors.append(
-                    f"{source_path.name}: нельзя переместить "
+                    f"{current_path.name}: нельзя переместить "
                     "папку в саму себя или внутрь неё."
                 )
                 continue
 
-            try:
-                self.provider.move(
-                    path,
-                    destination,
+            paths_to_move.append(path)
+
+        if not paths_to_move:
+            if errors:
+                InfoDialog.show(
+                    self,
+                    "Ошибка перемещения",
+                    "\n".join(errors),
                 )
-                moved += 1
+            return
 
-            except Exception as error:
-                errors.append(
-                    f"{source_path.name}: {error}"
-                )
+        entries = [
+            FileEntry(
+                provider_id=provider.id,
+                path=path,
+                name=PurePosixPath(path).name,
+                is_dir=False,
+            )
+            for path in paths_to_move
+        ]
 
-        self.refresh()
-
-        if moved:
-            self.status_label.setText(
-                f"Перемещено объектов: {moved}"
+        def action(path):
+            return provider.move(
+                path,
+                destination,
             )
 
-        if errors:
-            InfoDialog.show(
-                self,
-                "Ошибка перемещения",
-                "\n".join(errors),
+        def finish(result):
+            completed = result.get("completed", [])
+            all_errors = list(errors) + list(
+                result.get("errors", [])
             )
+            cancelled = bool(result.get("cancelled"))
+            count = len(completed)
+
+            self.refresh()
+
+            if cancelled:
+                self.status_label.setText(
+                    "Перемещение отменено. "
+                    f"Обработано объектов: {count}"
+                )
+            elif count or not all_errors:
+                self.status_label.setText(
+                    f"Перемещено объектов: {count}"
+                )
+
+            if all_errors:
+                InfoDialog.show(
+                    self,
+                    "Ошибка перемещения",
+                    "\n".join(all_errors),
+                )
+
+            self._update_buttons()
+
+        self._start_entry_operation(
+            "Перемещение",
+            "Перемещение",
+            entries,
+            action,
+            finish,
+        )
