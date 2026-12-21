@@ -1,18 +1,29 @@
 import sys
+import ctypes
+from pathlib import Path
+
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QIcon
 
 from app.ui.main_window import MainWindow
-from app.infra.paths import resource_path
 
 if __name__ == "__main__":
-    app = QApplication(sys.argv)
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("my.explorer.app")
+    except Exception:
+        pass
 
-    icon_path = resource_path("icon.png")
-    if icon_path.exists():
-        app.setWindowIcon(QIcon(str(icon_path)))
+    app = QApplication(sys.argv)
+    icon_path = Path(__file__).resolve().parent / "icon.png"
+    icon = QIcon(str(icon_path))
+
+    if not icon.isNull():
+        app.setWindowIcon(icon)
 
     window = MainWindow()
-    window.show()
 
+    if not icon.isNull():
+        window.setWindowIcon(icon)
+
+    window.show()
     sys.exit(app.exec())
