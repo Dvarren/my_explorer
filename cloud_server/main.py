@@ -51,6 +51,55 @@ def clean_name(name: str) -> str:
     return name
 
 
+def free_name(folder: Path, name: str, is_dir: bool, label: str) -> Path:
+    """Подбирает свободное имя, не меняя расширение файла."""
+    target = folder / name
+    if not os.path.lexists(target):
+        return target
+
+    path = Path(name)
+    if is_dir or not path.suffix:
+        stem, suffix = name, ""
+    else:
+        stem, suffix = path.stem, path.suffix
+
+    number = 1
+    while True:
+        marker = label if number == 1 else f"{label} {number}"
+        candidate = folder / f"{stem}{marker}{suffix}"
+        if not os.path.lexists(candidate):
+            return candidate
+        number += 1
+
+
+def rename_entry(source: Path, target: Path) -> None:
+    """Переименовывает, разрешая смену только регистра на Windows."""
+    if os.path.lexists(target):
+        same_file = False
+        try:
+            same_file = target.exists() and os.path.samefile(source, target)
+        except OSError:
+            same_file = False
+        if not same_file:
+            raise HTTPException(409, "Target already exists")
+        if source.name == target.name:
+            return
+
+        # Windows не даёт переименовать файл в имя, отличающееся регистром,
+        # пока старое имя существует. Делаем это через промежуточное имя.
+        temporary = source.with_name(f".myexplorer-rename-{uuid.uuid4().hex}")
+        source.rename(temporary)
+        try:
+            temporary.rename(target)
+        except OSError:
+            if os.path.lexists(temporary) and not os.path.lexists(source):
+                temporary.rename(source)
+            raise
+        return
+
+    source.rename(target)
+
+
 def read_index():
     try:
         data = json.loads(TRASH_INDEX.read_text(encoding="utf-8"))
@@ -120,8 +169,19 @@ def upload(path: str = Query(""), file: UploadFile = File(...), x_auth_token: st
     target_dir.mkdir(parents=True, exist_ok=True)
     filename = clean_name(Path(file.filename or "").name)
     dest = safe(str(Path(path) / filename))
-    with open(dest, "wb") as f:
-        shutil.copyfileobj(file.file, f)
+    temporary = dest.with_name(
+        f".{dest.name}.{uuid.uuid4().hex}.part"
+    )
+    try:
+        with open(temporary, "wb") as f:
+            shutil.copyfileobj(file.file, f)
+        os.replace(temporary, dest)
+    finally:
+        if temporary.exists():
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
     return {"ok": True, "name": filename}
 
 
@@ -139,9 +199,7 @@ def rename(body: RenameBody, x_auth_token: str = Header("")):
     if not source.exists() or source == STORAGE:
         raise HTTPException(404, "Not found")
     target = source.parent / clean_name(body.name)
-    if target.exists():
-        raise HTTPException(409, "Target already exists")
-    source.rename(target)
+    rename_entry(source, target)
     return {"ok": True, "name": target.name}
 
 
@@ -160,16 +218,38 @@ def move(body: MoveBody, x_auth_token: str = Header("")):
             raise HTTPException(400, "Cannot move a folder into itself")
         except ValueError:
             pass
-    target = destination / source.name
-    if target.exists():
-        stem, suffix = source.stem, source.suffix if source.is_file() else ""
-        for n in range(1, 100000):
-            label = " — копия" if n == 1 else f" — копия {n}"
-            candidate = destination / f"{stem}{label}{suffix}"
-            if not candidate.exists():
-                target = candidate
-                break
+    if destination == source.parent:
+        return {"ok": True, "name": source.name}
+    target = free_name(destination, source.name, source.is_dir(), " — копия")
     shutil.move(str(source), str(target))
+    return {"ok": True, "name": target.name}
+
+
+@app.post("/api/copy")
+def copy_entry(body: MoveBody, x_auth_token: str = Header("")):
+    check(x_auth_token)
+    source = safe(body.path)
+    destination = safe(body.destination)
+    if not source.exists() or source == STORAGE:
+        raise HTTPException(404, "Not found")
+    if not destination.is_dir():
+        raise HTTPException(404, "Destination is not a directory")
+    if source.is_dir():
+        try:
+            destination.relative_to(source)
+            raise HTTPException(400, "Cannot copy a folder into itself")
+        except ValueError:
+            pass
+    target = free_name(
+        destination,
+        source.name,
+        source.is_dir(),
+        " — копия",
+    )
+    if source.is_dir():
+        shutil.copytree(source, target)
+    else:
+        shutil.copy2(source, target)
     return {"ok": True, "name": target.name}
 
 
@@ -220,9 +300,12 @@ def restore(body: TrashItem, x_auth_token: str = Header("")):
         raise HTTPException(404, "Trash item not found")
     destination = safe(str(Path(info["path"]).parent))
     destination.mkdir(parents=True, exist_ok=True)
-    target = destination / info["name"]
-    if target.exists():
-        target = destination / f"{Path(info['name']).stem} — восстановлено{Path(info['name']).suffix}"
+    target = free_name(
+        destination,
+        info["name"],
+        matches[0].is_dir(),
+        " — восстановлено",
+    )
     shutil.move(str(matches[0]), str(target))
     del index[body.id]
     write_index(index)
@@ -262,4 +345,5 @@ def empty_trash(x_auth_token: str = Header("")):
 if __name__ == "__main__":
     print(f"Токен доступа: {TOKEN}")
     print("Сохраните его — он понадобится в приложении")
-    uvicorn.run(app, host="0.0.0.0", port=8765)
+    # Сервер работает через локальный SSH-туннель, поэтому наружу его не открываем.
+    uvicorn.run(app, host="127.0.0.1", port=8765)

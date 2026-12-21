@@ -9,12 +9,10 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
 
     
-    icon_path = Path(__file__).resolve().parent / "icon.png"
-    print("Путь к иконке:", icon_path)
+    icon_path = Path(__file__).resolve().parent / "icon.png.png"
 
 
     icon = QIcon(str(icon_path))
-    not icon.isNull()
 
     if not icon.isNull():
         app.setWindowIcon(icon)

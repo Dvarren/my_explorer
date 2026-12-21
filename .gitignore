@@ -5,3 +5,7 @@ dist/
 build/
 *.spec
 .vscode/
+
+# Секрет облака и пользовательские файлы не должны попадать в git.
+cloud_server/token.txt
+cloud_server/storage/

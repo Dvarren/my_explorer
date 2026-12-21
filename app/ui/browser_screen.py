@@ -10,9 +10,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QLabel,
     QListView,
-    QMessageBox,
     QLineEdit,
-    QInputDialog,
     QAbstractItemView,
     QMenu,
     QProgressDialog,
@@ -38,6 +36,7 @@ from .preferences import (
 )
 
 from .file_model import FileListModel
+from .trash_dialog import ConfirmDialog, InfoDialog, InputDialog
 from ..providers.local_folder import LocalFolderProvider
 from ..providers.cloud import CloudProvider
 from ..providers.transfer import transfer_entries
@@ -984,7 +983,7 @@ class BrowserScreen(QWidget):
         except Exception as error:
             self.model.set_entries([])
 
-            QMessageBox.critical(
+            InfoDialog.show(
                 self,
                 "Ошибка",
                 f"Не удалось прочитать папку:\n{error}",
@@ -1097,7 +1096,7 @@ class BrowserScreen(QWidget):
         parts = PurePosixPath(value).parts
 
         if ".." in parts:
-            QMessageBox.warning(
+            InfoDialog.show(
                 self,
                 "Недопустимый путь",
                 "Нельзя перейти выше корневой папки.",
@@ -1226,7 +1225,7 @@ class BrowserScreen(QWidget):
                     f"Ошибка поиска: {error}"
                 )
                 self._update_buttons()
-                QMessageBox.critical(
+                InfoDialog.show(
                     self,
                     "Ошибка поиска",
                     f"Не удалось выполнить поиск:\n{error}",
@@ -1261,7 +1260,7 @@ class BrowserScreen(QWidget):
             self._update_path_edit()
             self.status_label.setText("Ошибка поиска")
             self._update_buttons()
-            QMessageBox.critical(
+            InfoDialog.show(
                 self,
                 "Ошибка поиска",
                 f"Не удалось выполнить поиск:\n{error}",
@@ -1359,7 +1358,7 @@ class BrowserScreen(QWidget):
 
     def _start_operation(self, title, label, work, on_finished):
         if self._operation_in_progress:
-            QMessageBox.information(
+            InfoDialog.show(
                 self,
                 "Подождите",
                 "Другая операция ещё выполняется.",
@@ -1455,7 +1454,7 @@ class BrowserScreen(QWidget):
 
         if error is not None:
             self._update_buttons()
-            QMessageBox.critical(
+            InfoDialog.show(
                 self,
                 "Ошибка операции",
                 f"Не удалось выполнить операцию:\n{error}",
@@ -1568,7 +1567,7 @@ class BrowserScreen(QWidget):
             provider.open_file(entry.path)
 
         except Exception as error:
-            QMessageBox.critical(
+            InfoDialog.show(
                 self,
                 "Ошибка",
                 f"Не удалось открыть файл:\n{error}",
@@ -1581,11 +1580,11 @@ class BrowserScreen(QWidget):
         ):
             return
 
-        name, accepted = QInputDialog.getText(
+        name, accepted = InputDialog.get_text(
             self,
             "Создать файл",
             "Имя файла с расширением:",
-            text="Новый файл.txt",
+            "Новый файл.txt",
         )
 
         if not accepted:
@@ -1603,7 +1602,7 @@ class BrowserScreen(QWidget):
             )
 
         except FileExistsError:
-            QMessageBox.warning(
+            InfoDialog.show(
                 self,
                 "Файл уже существует",
                 "Файл или папка с таким именем "
@@ -1612,7 +1611,7 @@ class BrowserScreen(QWidget):
             return
 
         except Exception as error:
-            QMessageBox.critical(
+            InfoDialog.show(
                 self,
                 "Ошибка",
                 f"Не удалось создать файл:\n{error}",
@@ -1637,11 +1636,11 @@ class BrowserScreen(QWidget):
         ):
             return
 
-        name, accepted = QInputDialog.getText(
+        name, accepted = InputDialog.get_text(
             self,
             "Создать папку",
             "Имя папки:",
-            text="Новая папка",
+            "Новая папка",
         )
 
         if not accepted:
@@ -1659,7 +1658,7 @@ class BrowserScreen(QWidget):
             )
 
         except FileExistsError:
-            QMessageBox.warning(
+            InfoDialog.show(
                 self,
                 "Папка уже существует",
                 "Файл или папка с таким именем "
@@ -1668,7 +1667,7 @@ class BrowserScreen(QWidget):
             return
 
         except Exception as error:
-            QMessageBox.critical(
+            InfoDialog.show(
                 self,
                 "Ошибка",
                 f"Не удалось создать папку:\n{error}",
@@ -1802,7 +1801,7 @@ class BrowserScreen(QWidget):
                 )
 
             if errors:
-                QMessageBox.warning(
+                InfoDialog.show(
                     self,
                     (
                         "Ошибка перемещения"
@@ -1829,7 +1828,7 @@ class BrowserScreen(QWidget):
         entries = self._selected_entries()
 
         if len(entries) != 1:
-            QMessageBox.information(
+            InfoDialog.show(
                 self,
                 "Переименование",
                 "Выберите только один объект.",
@@ -1838,11 +1837,11 @@ class BrowserScreen(QWidget):
 
         entry = entries[0]
 
-        name, accepted = QInputDialog.getText(
+        name, accepted = InputDialog.get_text(
             self,
             "Переименовать",
             "Новое имя:",
-            text=entry.name,
+            entry.name,
         )
 
         if not accepted:
@@ -1866,7 +1865,7 @@ class BrowserScreen(QWidget):
             )
 
         except Exception as error:
-            QMessageBox.critical(
+            InfoDialog.show(
                 self,
                 "Ошибка переименования",
                 str(error),
@@ -1887,12 +1886,12 @@ class BrowserScreen(QWidget):
         if not entries:
             return
 
-        destination, accepted = QInputDialog.getText(
+        destination, accepted = InputDialog.get_text(
             self,
             "Переместить",
             "Путь папки назначения "
             "относительно корня:",
-            text=self.current_path,
+            self.current_path,
         )
 
         if not accepted:
@@ -1923,7 +1922,7 @@ class BrowserScreen(QWidget):
                 )
 
             if errors:
-                QMessageBox.warning(
+                InfoDialog.show(
                     self,
                     "Ошибка перемещения",
                     "\n".join(errors),
@@ -1959,17 +1958,12 @@ class BrowserScreen(QWidget):
             for entry in entries
         )
 
-        answer = QMessageBox.question(
+        if not ConfirmDialog.ask(
             self,
             "Перемещение в корзину",
             "Переместить выбранные объекты "
             "в корзину?\n\n" + names,
-            QMessageBox.StandardButton.Yes
-            | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-
-        if answer != QMessageBox.StandardButton.Yes:
+        ):
             return
 
         provider = self.provider
@@ -1996,7 +1990,7 @@ class BrowserScreen(QWidget):
                 )
 
             if errors:
-                QMessageBox.warning(
+                InfoDialog.show(
                     self,
                     "Ошибка корзины",
                     "\n".join(errors),
@@ -2032,18 +2026,13 @@ class BrowserScreen(QWidget):
             for entry in entries
         )
 
-        answer = QMessageBox.warning(
+        if not ConfirmDialog.ask(
             self,
             "Подтверждение удаления",
             "Удалить выбранные объекты "
             "без возможности восстановления?\n\n"
             + names,
-            QMessageBox.StandardButton.Yes
-            | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-
-        if answer != QMessageBox.StandardButton.Yes:
+        ):
             return
 
         provider = self.provider
@@ -2087,7 +2076,7 @@ class BrowserScreen(QWidget):
                 )
 
             if errors:
-                QMessageBox.warning(
+                InfoDialog.show(
                     self,
                     "Ошибка удаления",
                     "\n".join(errors),
@@ -2389,7 +2378,7 @@ class BrowserScreen(QWidget):
             )
 
         if errors:
-            QMessageBox.warning(
+            InfoDialog.show(
                 self,
                 "Ошибка перемещения",
                 "\n".join(errors),
