@@ -33,8 +33,6 @@ def apply_text_preferences(root: QWidget, config: dict):
     widgets = [root, *root.findChildren(QWidget)]
 
     for widget in widgets:
-        # Сохраняем исходный стиль только один раз.
-        # Следующее изменение размера снова считается от оригинала.
         if not hasattr(widget, "_preferences_original_style"):
             widget._preferences_original_style = widget.styleSheet()
 
@@ -58,7 +56,6 @@ def apply_text_preferences(root: QWidget, config: dict):
         if widget.styleSheet() != updated_style:
             widget.setStyleSheet(updated_style)
 
-        # Используется там, где размер не задан через CSS.
         font = widget.font()
         font.setPointSize(point_size)
         widget.setFont(font)
@@ -84,7 +81,6 @@ class PreferenceFileDelegate(QStyledItemDelegate):
 
         entry = index.data(FileListModel.EntryRole)
 
-        # Сохраняем значок модели, если он уже есть.
         if option.icon.isNull() and entry is not None:
             standard_icon = (
                 QStyle.StandardPixmap.SP_DirIcon

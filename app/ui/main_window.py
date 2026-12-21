@@ -79,7 +79,6 @@ class MainWindow(QMainWindow):
 
         self.background_label = QLabel()
         
-        # ИЗМЕНЕНИЕ: Выравниваем картинку по центру (было AlignRight)
         self.background_label.setAlignment(
             Qt.AlignmentFlag.AlignCenter
         )
@@ -109,13 +108,9 @@ class MainWindow(QMainWindow):
 
         layout = QVBoxLayout(self.background_label)
         
-        # Если логотип встал ровно по центру, но вам нужно сдвинуть его чуть ЛЕВЕЕ,
-        # раскомментируйте строку ниже и меняйте число 150 (отступ справа):
-        # layout.setContentsMargins(0, 0, 150, 0) 
         
         layout.addWidget(self.stack)
 
-        # --- Кнопка "Выйти" со светло-серой иконкой и текстом ---
         exit_layout = QHBoxLayout()
         exit_layout.addStretch()
 
@@ -319,9 +314,6 @@ class MainWindow(QMainWindow):
         self.providers["local"] = new_provider
         self.apply_preferences()
         if old_local is not None and old_local.root == new_provider.root:
-            # Настройки вида не должны выбрасывать из текущей папки.
-            # BundledProvider тоже наследник LocalFolderProvider, но его
-            # подменять на «Мою папку» нельзя.
             self.browser_screen.replace_provider(old_local, new_provider)
         elif self.browser_screen.provider is old_local:
             self.browser_screen.open_provider(new_provider)

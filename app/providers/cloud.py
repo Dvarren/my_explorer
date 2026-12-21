@@ -56,8 +56,6 @@ class CloudProvider(StorageProvider):
             return False
 
         try:
-            # /api/status не проверяет токен, поэтому для ping берём
-            # защищённый список корня: так неверный токен не пройдёт проверку.
             response = self.session.get(
                 f"{self.base}/api/list",
                 params={"path": ""},
@@ -118,8 +116,6 @@ class CloudProvider(StorageProvider):
     ) -> Path:
         path = self._normalize_remote_path(path)
         local = Path(local)
-        # Пишем во временный файл рядом и заменяем цель только после успеха:
-        # отменённое или оборванное скачивание не оставит битый файл.
         temporary = local.with_name(
             f".{local.name}.{uuid.uuid4().hex}.part"
         )
@@ -210,8 +206,6 @@ class CloudProvider(StorageProvider):
 
                     yield chunk
 
-        # Собираем multipart-поток вручную: requests.read() для файлов
-        # читает всё в память и не даёт показывать прогресс по частям.
         boundary = f"----MyExplorer{uuid.uuid4().hex}"
         safe_name = (
             str(remote_name)

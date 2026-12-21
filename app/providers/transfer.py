@@ -350,7 +350,6 @@ def _upload_local_item(
                 cancel_event,
             )
         except BaseException:
-            # Не оставляем в облаке недогруженную папку.
             _safe_remote_delete(cloud, target_remote)
             raise
         return target_name

@@ -85,8 +85,6 @@ def rename_entry(source: Path, target: Path) -> None:
         if source.name == target.name:
             return
 
-        # Windows не даёт переименовать файл в имя, отличающееся регистром,
-        # пока старое имя существует. Делаем это через промежуточное имя.
         temporary = source.with_name(f".myexplorer-rename-{uuid.uuid4().hex}")
         source.rename(temporary)
         try:
@@ -206,7 +204,6 @@ def create_file(body: NewFolder, x_auth_token: str = Header("")):
     if os.path.lexists(target):
         raise HTTPException(409, "Already exists")
     try:
-        # "xb" создаёт только новый пустой файл и не перезаписывает существующий.
         with open(target, "xb"):
             pass
     except FileExistsError:
@@ -369,5 +366,4 @@ def empty_trash(x_auth_token: str = Header("")):
 if __name__ == "__main__":
     print(f"Токен доступа: {TOKEN}")
     print("Сохраните его — он понадобится в приложении")
-    # Сервер работает через локальный SSH-туннель, поэтому наружу его не открываем.
     uvicorn.run(app, host="127.0.0.1", port=8765)

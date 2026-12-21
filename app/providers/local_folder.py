@@ -27,9 +27,6 @@ class LocalFolderProvider(StorageProvider):
 
     @staticmethod
     def _is_link(path: Path) -> bool:
-        # Path.is_junction() появился только в Python 3.12. На Windows 10
-        # часто стоит более старый Python, поэтому определяем junction
-        # самостоятельно по атрибутам reparse-точки.
         try:
             if path.is_symlink():
                 return True
@@ -534,8 +531,6 @@ class LocalFolderProvider(StorageProvider):
             if source.name == new_name:
                 return new_name
 
-            # Windows не даёт сменить только регистр имени, пока существует
-            # старое имя. Переименовываем в два шага через временное имя.
             temporary = source.with_name(
                 f".myexplorer-rename-{uuid.uuid4().hex}"
             )

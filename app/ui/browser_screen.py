@@ -1,4 +1,3 @@
-import json
 import threading
 from pathlib import PurePosixPath
 
@@ -21,13 +20,13 @@ from PySide6.QtCore import (
     Signal,
     QItemSelectionModel,
     QSize,
-    QMimeData,
 )
 
 from PySide6.QtGui import (
     QShortcut,
     QKeySequence,
-    QDrag,
+    QPainter,
+    QColor,
 )
 
 from .preferences import (
@@ -70,12 +69,14 @@ BUTTON_STYLE = """
 class FileListView(QListView):
     drop_requested = Signal(object, object)
 
-    MIME_TYPE = "application/x-myexplorer-items"
-
     def __init__(self, parent=None):
         super().__init__(parent)
 
         self._drag_start_position = None
+        self._drag_candidate_paths = []
+        self._drag_paths = []
+        self._drag_target_index = None
+        self._dragging = False
 
         self.can_drag_items = lambda: False
         self.can_drop_items = lambda paths, target: True
@@ -84,39 +85,121 @@ class FileListView(QListView):
             QAbstractItemView.SelectionMode.ExtendedSelection
         )
 
-        self.setDragEnabled(True)
-        self.setAcceptDrops(True)
-        self.viewport().setAcceptDrops(True)
-
-        self.setDropIndicatorShown(True)
+        self.setDragEnabled(False)
+        self.setAcceptDrops(False)
+        self.viewport().setAcceptDrops(False)
+        self.setDropIndicatorShown(False)
         self.setDragDropOverwriteMode(False)
-
         self.setDragDropMode(
-            QAbstractItemView.DragDropMode.DragDrop
+            QAbstractItemView.DragDropMode.NoDragDrop
         )
 
-        self.setDefaultDropAction(
-            Qt.DropAction.MoveAction
-        )
+    def _selected_drag_paths(self):
+        paths = []
+
+        for index in self.selectionModel().selectedRows():
+            entry = index.data(FileListModel.EntryRole)
+            if entry is not None:
+                paths.append(entry.path)
+
+        return paths
+
+    def _reset_drag_state(self):
+        self._drag_start_position = None
+        self._drag_candidate_paths = []
+        self._drag_paths = []
+        self._drag_target_index = None
+        self._dragging = False
+        self.viewport().unsetCursor()
+        self.viewport().update()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self._drag_start_position = (
-                event.position().toPoint()
-            )
+            self._reset_drag_state()
+            self._drag_start_position = event.position().toPoint()
+            index = self.indexAt(self._drag_start_position)
+
+            if (
+                index.isValid()
+                and self.selectionModel().isSelected(index)
+            ):
+                self._drag_candidate_paths = (
+                    self._selected_drag_paths()
+                )
 
         super().mousePressEvent(event)
 
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self._drag_start_position is not None
+            and not self._drag_candidate_paths
+        ):
+            index = self.indexAt(self._drag_start_position)
+
+            if (
+                index.isValid()
+                and self.selectionModel().isSelected(index)
+            ):
+                self._drag_candidate_paths = (
+                    self._selected_drag_paths()
+                )
+
+    def _update_drag_target(self, position):
+        index = self.indexAt(position)
+        target_index = None
+
+        if index.isValid():
+            entry = self.model().data(
+                index,
+                FileListModel.EntryRole,
+            )
+
+            if (
+                entry is not None
+                and entry.is_dir
+                and self.can_drop_items(self._drag_paths, entry)
+            ):
+                target_index = index
+
+        changed = target_index != self._drag_target_index
+        self._drag_target_index = target_index
+
+        if target_index is not None:
+            self.viewport().setCursor(
+                Qt.CursorShape.DragMoveCursor
+            )
+        elif index.isValid():
+            self.viewport().setCursor(
+                Qt.CursorShape.ForbiddenCursor
+            )
+        else:
+            self.viewport().setCursor(
+                Qt.CursorShape.ClosedHandCursor
+            )
+
+        if changed:
+            self.viewport().update()
+
     def mouseMoveEvent(self, event):
+        if self._dragging:
+            if not (
+                event.buttons() & Qt.MouseButton.LeftButton
+            ):
+                self._reset_drag_state()
+                return
+
+            event.accept()
+            self._update_drag_target(
+                event.position().toPoint()
+            )
+            return
+
         if (
             self._drag_start_position is not None
             and event.buttons()
             & Qt.MouseButton.LeftButton
         ):
-            current_position = (
-                event.position().toPoint()
-            )
-
+            current_position = event.position().toPoint()
             distance = (
                 current_position
                 - self._drag_start_position
@@ -129,181 +212,91 @@ class FileListView(QListView):
 
                 if (
                     start_index.isValid()
-                    and self.selectionModel().isSelected(
-                        start_index
-                    )
+                    and self.selectionModel().isSelected(start_index)
                     and self.can_drag_items()
+                    and self._drag_candidate_paths
                 ):
-                    self.startDrag(
-                        Qt.DropAction.MoveAction
+                    self._dragging = True
+                    self._drag_paths = list(
+                        self._drag_candidate_paths
                     )
-
-                    self._drag_start_position = None
+                    self._drag_target_index = None
+                    self._update_drag_target(current_position)
+                    event.accept()
                     return
 
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
-        super().mouseReleaseEvent(event)
-        self._drag_start_position = None
-
-    def startDrag(self, supported_actions):
-        if not self.can_drag_items():
-            return
-
-        paths = []
-
-        for index in self.selectionModel().selectedRows():
-            entry = index.data(
-                FileListModel.EntryRole
-            )
-
-            if entry is not None:
-                paths.append(entry.path)
-
-        if not paths:
-            return
-
-        mime_data = QMimeData()
-
-        mime_data.setData(
-            self.MIME_TYPE,
-            json.dumps(
-                paths,
-                ensure_ascii=False,
-            ).encode("utf-8"),
-        )
-
-        drag = QDrag(self)
-        drag.setMimeData(mime_data)
-
-        drag.exec(
-            Qt.DropAction.MoveAction
-        )
-
-    def _accepts_drag(self, event):
-        return (
-            self.can_drag_items()
-            and event.mimeData().hasFormat(
-                self.MIME_TYPE
-            )
-        )
-
-    @classmethod
-    def _paths_from_mime(cls, mime_data):
-        try:
-            raw_data = bytes(
-                mime_data.data(cls.MIME_TYPE)
-            )
-            paths = json.loads(
-                raw_data.decode("utf-8")
-            )
-        except (
-            AttributeError,
-            ValueError,
-            UnicodeDecodeError,
-            TypeError,
-        ):
-            return None
-
-        if (
-            not isinstance(paths, list)
-            or not paths
-            or not all(
-                isinstance(path, str)
-                for path in paths
-            )
-        ):
-            return None
-
-        return paths
-
-    def dragEnterEvent(self, event):
-        if not self._accepts_drag(event):
-            event.ignore()
-            return
-
-        event.setDropAction(
-            Qt.DropAction.MoveAction
-        )
-        event.accept()
-
-    def dragMoveEvent(self, event):
-        if not self._accepts_drag(event):
-            event.ignore()
-            return
-
-        position = event.position().toPoint()
-        index = self.indexAt(position)
-
-        if not index.isValid():
-            event.ignore()
-            return
-
-        paths = self._paths_from_mime(event.mimeData())
-
-        if paths is None:
-            event.ignore()
-            return
-
-        target_entry = self.model().data(
-            index,
-            FileListModel.EntryRole,
-        )
-
-        if (
-            target_entry is None
-            or not target_entry.is_dir
-            or not self.can_drop_items(paths, target_entry)
-        ):
-            event.ignore()
-            return
-
-        event.setDropAction(
-            Qt.DropAction.MoveAction
-        )
-        event.accept()
-
-    def dropEvent(self, event):
-        if not self._accepts_drag(event):
-            event.ignore()
-            return
-
-        paths = self._paths_from_mime(event.mimeData())
-
-        if paths is None:
-            event.ignore()
+        if not self._dragging:
+            self._drag_start_position = None
+            self._drag_candidate_paths = []
+            super().mouseReleaseEvent(event)
             return
 
         position = event.position().toPoint()
         target_index = self.indexAt(position)
+        paths = list(self._drag_paths)
+        valid_drop = False
 
-        if not target_index.isValid():
-            event.ignore()
-            return
+        if target_index.isValid():
+            entry = self.model().data(
+                target_index,
+                FileListModel.EntryRole,
+            )
+            valid_drop = (
+                entry is not None
+                and entry.is_dir
+                and self.can_drop_items(paths, entry)
+            )
 
-        target_entry = self.model().data(
-            target_index,
-            FileListModel.EntryRole,
-        )
-
-        if (
-            target_entry is None
-            or not target_entry.is_dir
-            or not self.can_drop_items(paths, target_entry)
-        ):
-            event.ignore()
-            return
-
-        event.setDropAction(
-            Qt.DropAction.MoveAction
-        )
+        self._reset_drag_state()
         event.accept()
 
-        self.drop_requested.emit(
-            paths,
-            target_index,
+        if valid_drop:
+            self.drop_requested.emit(
+                paths,
+                target_index,
+            )
+
+    def keyPressEvent(self, event):
+        if (
+            self._dragging
+            and event.key() == Qt.Key.Key_Escape
+        ):
+            self._reset_drag_state()
+            event.accept()
+            return
+
+        super().keyPressEvent(event)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+
+        if (
+            not self._dragging
+            or self._drag_target_index is None
+            or not self._drag_target_index.isValid()
+        ):
+            return
+
+        rect = self.visualRect(self._drag_target_index)
+
+        if rect.isEmpty():
+            return
+
+        painter = QPainter(self.viewport())
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing
         )
+        painter.setPen(QColor("#2563EB"))
+        painter.setBrush(QColor(224, 231, 255, 170))
+        painter.drawRoundedRect(
+            rect.adjusted(1, 1, -1, -1),
+            6,
+            6,
+        )
+        painter.end()
 
 
 class BrowserScreen(QWidget):
@@ -978,8 +971,6 @@ class BrowserScreen(QWidget):
         self._cancel_pending_search()
 
         if isinstance(self.provider, CloudProvider):
-            # Кнопка «Обновить» должна показать свежий список с сервера,
-            # а не закэшированный при первом открытии.
             self.provider.invalidate_cache()
 
         self._update_path_edit()
@@ -1177,7 +1168,6 @@ class BrowserScreen(QWidget):
                     (generation, results, error)
                 )
             except RuntimeError:
-                # Окно уже закрыто, показывать результат некуда.
                 pass
 
         threading.Thread(
@@ -1226,7 +1216,6 @@ class BrowserScreen(QWidget):
         generation, results, error = payload
 
         if generation != self._search_generation:
-            # Пользователь уже начал другой поиск или ушёл из папки.
             return
 
         self._search_in_progress = False
@@ -2322,7 +2311,6 @@ class BrowserScreen(QWidget):
         for path in source_paths or []:
             source = PurePosixPath(path)
 
-            # Нельзя бросить папку в саму себя или в её подпапку.
             if (
                 source == destination
                 or source in destination.parents
@@ -2386,7 +2374,6 @@ class BrowserScreen(QWidget):
         for path in source_paths:
             current_path = PurePosixPath(path)
 
-            # Если выделены папка и файл внутри неё, переносим только папку.
             has_selected_parent = any(
                 parent in selected_paths
                 for parent in current_path.parents
