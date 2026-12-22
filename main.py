@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QIcon
-
+from app.infra.paths import resource_path
 from app.ui.main_window import MainWindow
 
 if __name__ == "__main__":
@@ -14,7 +14,7 @@ if __name__ == "__main__":
         pass
 
     app = QApplication(sys.argv)
-    icon_path = Path(__file__).resolve().parent / "icon.png.png"
+    icon_path = resource_path("icon.png.png")
     icon = QIcon(str(icon_path))
 
     if not icon.isNull():

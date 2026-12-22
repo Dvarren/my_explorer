@@ -56,7 +56,7 @@ class CloudDialog(QDialog):
                 url + "/api/list",
                 params={"path": ""},
                 headers={"X-Auth-Token": token},
-                timeout=3,
+                timeout=(5, 20),
             )
             if r.status_code == 401:
                 QMessageBox.warning(self, "Ошибка", "Неверный токен")
@@ -82,7 +82,7 @@ class CloudDialog(QDialog):
                 url + "/api/list",
                 params={"path": ""},
                 headers={"X-Auth-Token": token},
-                timeout=3,
+                timeout=(5, 20),
             )
             if r.status_code == 401:
                 QMessageBox.warning(self, "Ошибка", "Неверный токен")

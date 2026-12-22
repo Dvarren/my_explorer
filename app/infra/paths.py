@@ -8,9 +8,20 @@ def app_dir() -> Path:
     return Path(__file__).resolve().parent.parent.parent
 
 def resource_path(relative_path: str) -> Path:
-    if hasattr(sys, "_MEIPASS"):
-        return Path(sys._MEIPASS) / relative_path
-    return app_dir() / relative_path
+    external_path = app_dir() / relative_path
+
+    if external_path.exists():
+        return external_path
+
+    bundle_dir = getattr(sys, "_MEIPASS", None)
+
+    if bundle_dir:
+        bundled_path = Path(bundle_dir) / relative_path
+
+        if bundled_path.exists():
+            return bundled_path
+
+    return external_path
 
 def data_dir() -> Path:
     d = app_dir() / "data"

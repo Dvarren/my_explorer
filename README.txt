@@ -4,7 +4,7 @@
 1 Запуск сервера.
 Пишем в терминал:
 cd cloud_server 
-python main.py
+python main.py или python -m uvicorn main_supabase:app --host 127.0.0.1 --port 8766
 
 
 2 Запуск туннеля.
