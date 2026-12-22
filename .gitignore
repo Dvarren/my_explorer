@@ -8,6 +8,3 @@ build/
 cloud_server/token.txt
 cloud_server/storage/
 **/.myexplorer-trash/
-.env
-.env.*
-!.env.example
