@@ -21,12 +21,7 @@ class StorageProvider:
     display_name: str = ""
     root_label: str = ""
 
-    def search(
-        self,
-        query: str,
-        start_path: str = "",
-        cancel_event=None,
-    ) -> list[FileEntry]:
+    def search(self, query: str, start_path: str = "", cancel_event=None) -> list[FileEntry]:
 
         query = query.strip().casefold()
 
@@ -47,10 +42,7 @@ class StorageProvider:
         results = []
 
         while stack:
-            if (
-                cancel_event is not None
-                and cancel_event.is_set()
-            ):
+            if cancel_event is not None and cancel_event.is_set():
                 return []
 
             current_path = stack.pop()
@@ -77,11 +69,6 @@ class StorageProvider:
                     if child_path not in visited:
                         stack.append(child_path)
 
-        results.sort(
-            key=lambda entry: (
-                not entry.is_dir,
-                entry.path.casefold(),
-            )
-        )
+        results.sort(key=lambda entry: (not entry.is_dir, entry.path.casefold()))
 
         return results

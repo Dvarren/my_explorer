@@ -24,16 +24,12 @@ class CloudProvider(StorageProvider):
 
         self.session = requests.Session()
         self.session.trust_env = False
-        self.session.headers.update({
-            "X-Auth-Token": self.token,
-        })
+        self.session.headers.update({"X-Auth-Token": self.token})
 
         self._cache = {}
 
         self.watcher = QFileSystemWatcher()
-        self.watcher.fileChanged.connect(
-            self._on_file_changed
-        )
+        self.watcher.fileChanged.connect(self._on_file_changed)
 
         self._active_local_path = None
         self._active_remote_path = None
@@ -56,11 +52,7 @@ class CloudProvider(StorageProvider):
             return False
 
         try:
-            response = self.session.get(
-                f"{self.base}/api/list",
-                params={"path": ""},
-                timeout=5,
-            )
+            response = self.session.get(f"{self.base}/api/list", params={"path": ""}, timeout=5)
             return response.ok
         except Exception:
             return False
@@ -74,11 +66,7 @@ class CloudProvider(StorageProvider):
         if rel_path in self._cache:
             return self._cache[rel_path]
 
-        response = self.session.get(
-            f"{self.base}/api/list",
-            params={"path": rel_path},
-            timeout=15,
-        )
+        response = self.session.get(f"{self.base}/api/list", params={"path": rel_path}, timeout=15)
         response.raise_for_status()
 
         entries = []
@@ -87,9 +75,7 @@ class CloudProvider(StorageProvider):
             name = str(item["name"])
 
             if rel_path:
-                entry_path = str(
-                    PurePosixPath(rel_path) / name
-                )
+                entry_path = str(PurePosixPath(rel_path) / name)
             else:
                 entry_path = name
 
@@ -107,32 +93,19 @@ class CloudProvider(StorageProvider):
 
         return entries
 
-    def download(
-        self,
-        path: str,
-        local: Path,
-        progress=None,
-        cancel_event=None,
-    ) -> Path:
+    def download(self, path: str, local: Path, progress=None, cancel_event=None) -> Path:
         path = self._normalize_remote_path(path)
         local = Path(local)
-        temporary = local.with_name(
-            f".{local.name}.{uuid.uuid4().hex}.part"
-        )
+        temporary = local.with_name(f".{local.name}.{uuid.uuid4().hex}.part")
 
         try:
             with self.session.get(
-                f"{self.base}/api/download",
-                params={"path": path},
-                stream=True,
-                timeout=60,
+                f"{self.base}/api/download", params={"path": path}, stream=True, timeout=60
             ) as response:
                 response.raise_for_status()
 
                 try:
-                    total = int(
-                        response.headers.get("content-length") or 0
-                    )
+                    total = int(response.headers.get("content-length") or 0)
                 except (TypeError, ValueError):
                     total = 0
 
@@ -140,13 +113,8 @@ class CloudProvider(StorageProvider):
 
                 with open(temporary, "wb") as file:
                     for chunk in response.iter_content(256 * 1024):
-                        if (
-                            cancel_event is not None
-                            and cancel_event.is_set()
-                        ):
-                            raise OperationCancelled(
-                                "Скачивание отменено."
-                            )
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise OperationCancelled("Скачивание отменено.")
 
                         if not chunk:
                             continue
@@ -168,12 +136,7 @@ class CloudProvider(StorageProvider):
         return local
 
     def upload(
-        self,
-        local: Path,
-        remote_dir: str = "",
-        remote_name=None,
-        progress=None,
-        cancel_event=None,
+        self, local: Path, remote_dir: str = "", remote_name=None, progress=None, cancel_event=None
     ):
         remote_dir = self._normalize_remote_path(remote_dir)
         remote_name = remote_name or local.name
@@ -186,13 +149,8 @@ class CloudProvider(StorageProvider):
 
             with open(local, "rb") as file:
                 while True:
-                    if (
-                        cancel_event is not None
-                        and cancel_event.is_set()
-                    ):
-                        raise OperationCancelled(
-                            "Загрузка отменена."
-                        )
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise OperationCancelled("Загрузка отменена.")
 
                     chunk = file.read(256 * 1024)
 
@@ -216,8 +174,8 @@ class CloudProvider(StorageProvider):
         )
         header = (
             f"--{boundary}\r\n"
-            "Content-Disposition: form-data; name=\"file\"; "
-            f"filename=\"{safe_name}\"\r\n"
+            'Content-Disposition: form-data; name="file"; '
+            f'filename="{safe_name}"\r\n'
             "Content-Type: application/octet-stream\r\n\r\n"
         ).encode("utf-8")
         trailer = f"\r\n--{boundary}--\r\n".encode("ascii")
@@ -232,22 +190,12 @@ class CloudProvider(StorageProvider):
                 f"{self.base}/api/upload",
                 params={"path": remote_dir},
                 data=body(),
-                headers={
-                    "Content-Type": (
-                        "multipart/form-data; "
-                        f"boundary={boundary}"
-                    ),
-                },
+                headers={"Content-Type": (f"multipart/form-data; boundary={boundary}")},
                 timeout=300,
             )
         except Exception:
-            if (
-                cancel_event is not None
-                and cancel_event.is_set()
-            ):
-                raise OperationCancelled(
-                    "Загрузка отменена."
-                )
+            if cancel_event is not None and cancel_event.is_set():
+                raise OperationCancelled("Загрузка отменена.")
             raise
 
         response.raise_for_status()
@@ -256,11 +204,7 @@ class CloudProvider(StorageProvider):
         path = self._normalize_remote_path(path)
         self._cache.clear()
 
-        response = self.session.post(
-            f"{self.base}/api/mkdir",
-            json={"path": path},
-            timeout=15,
-        )
+        response = self.session.post(f"{self.base}/api/mkdir", json={"path": path}, timeout=15)
 
         response.raise_for_status()
 
@@ -283,9 +227,7 @@ class CloudProvider(StorageProvider):
         reserved.update(f"LPT{i}" for i in range(1, 10))
 
         if stem in reserved:
-            raise ValueError(
-                "Это имя зарезервировано системой. Выберите другое."
-            )
+            raise ValueError("Это имя зарезервировано системой. Выберите другое.")
 
         return name
 
@@ -294,49 +236,30 @@ class CloudProvider(StorageProvider):
         name = self._validate_new_name(name)
 
         self._cache.clear()
-        existing = {
-            entry.name.casefold()
-            for entry in self.list_dir(rel_dir)
-        }
+        existing = {entry.name.casefold() for entry in self.list_dir(rel_dir)}
 
         if name.casefold() in existing:
-            raise FileExistsError(
-                "Объект с таким именем уже существует."
-            )
+            raise FileExistsError("Объект с таким именем уже существует.")
 
-        target = (
-            f"{rel_dir}/{name}"
-            if rel_dir
-            else name
-        )
+        target = f"{rel_dir}/{name}" if rel_dir else name
         self.mkdir(target)
         return name
 
     def create_file(self, rel_dir: str, name: str) -> str:
         rel_dir = self._normalize_remote_path(rel_dir)
         name = self._validate_new_name(name)
-        target = (
-            f"{rel_dir}/{name}"
-            if rel_dir
-            else name
-        )
+        target = f"{rel_dir}/{name}" if rel_dir else name
         self._cache.clear()
 
         response = self.session.post(
-            f"{self.base}/api/create-file",
-            json={"path": target},
-            timeout=15,
+            f"{self.base}/api/create-file", json={"path": target}, timeout=15
         )
         self._cache.clear()
 
         if response.status_code == 409:
-            raise FileExistsError(
-                "Объект с таким именем уже существует."
-            )
+            raise FileExistsError("Объект с таким именем уже существует.")
         if response.status_code == 404:
-            raise FileNotFoundError(
-                "Папка назначения не существует."
-            )
+            raise FileNotFoundError("Папка назначения не существует.")
 
         response.raise_for_status()
         return str(response.json().get("name", name))
@@ -345,11 +268,7 @@ class CloudProvider(StorageProvider):
         path = self._normalize_remote_path(path)
         self._cache.clear()
 
-        response = self.session.delete(
-            f"{self.base}/api/delete",
-            params={"path": path},
-            timeout=15,
-        )
+        response = self.session.delete(f"{self.base}/api/delete", params={"path": path}, timeout=15)
 
         response.raise_for_status()
 
@@ -359,104 +278,66 @@ class CloudProvider(StorageProvider):
         self._cache.clear()
 
         response = self.session.post(
-            f"{self.base}/api/copy",
-            json={"path": path, "destination": destination},
-            timeout=300,
+            f"{self.base}/api/copy", json={"path": path, "destination": destination}, timeout=300
         )
         response.raise_for_status()
-        return str(
-            response.json().get(
-                "name",
-                PurePosixPath(path).name,
-            )
-        )
+        return str(response.json().get("name", PurePosixPath(path).name))
 
     def rename(self, rel_path: str, new_name: str) -> str:
         path = self._normalize_remote_path(rel_path)
         self._cache.clear()
 
         response = self.session.post(
-            f"{self.base}/api/rename",
-            json={"path": path, "name": new_name},
-            timeout=15,
+            f"{self.base}/api/rename", json={"path": path, "name": new_name}, timeout=15
         )
         response.raise_for_status()
         return str(response.json().get("name", new_name))
 
-    def move(
-        self,
-        rel_path: str,
-        destination_rel_dir: str = "",
-    ) -> str:
+    def move(self, rel_path: str, destination_rel_dir: str = "") -> str:
         path = self._normalize_remote_path(rel_path)
         destination = self._normalize_remote_path(destination_rel_dir)
         self._cache.clear()
 
         response = self.session.post(
-            f"{self.base}/api/move",
-            json={"path": path, "destination": destination},
-            timeout=30,
+            f"{self.base}/api/move", json={"path": path, "destination": destination}, timeout=30
         )
         response.raise_for_status()
-        return str(
-            response.json().get(
-                "name",
-                PurePosixPath(path).name,
-            )
-        )
+        return str(response.json().get("name", PurePosixPath(path).name))
 
     def trash(self, rel_path: str) -> str:
         path = self._normalize_remote_path(rel_path)
         self._cache.clear()
 
-        response = self.session.post(
-            f"{self.base}/api/trash",
-            json={"path": path},
-            timeout=15,
-        )
+        response = self.session.post(f"{self.base}/api/trash", json={"path": path}, timeout=15)
         response.raise_for_status()
         return str(response.json().get("id", ""))
 
     def list_trash(self) -> list[dict]:
-        response = self.session.get(
-            f"{self.base}/api/trash",
-            timeout=15,
-        )
+        response = self.session.get(f"{self.base}/api/trash", timeout=15)
         response.raise_for_status()
 
         items = response.json().get("items", [])
-        result = [
-            item for item in items if isinstance(item, dict)
-        ]
-        result.sort(
-            key=lambda item: str(item.get("name", "")).casefold()
-        )
+        result = [item for item in items if isinstance(item, dict)]
+        result.sort(key=lambda item: str(item.get("name", "")).casefold())
         return result
 
     def restore(self, item_id: str) -> str:
         self._cache.clear()
 
         response = self.session.post(
-            f"{self.base}/api/trash/restore",
-            json={"id": item_id},
-            timeout=30,
+            f"{self.base}/api/trash/restore", json={"id": item_id}, timeout=30
         )
         response.raise_for_status()
         return str(response.json().get("name", ""))
 
     def permanent_delete(self, item_id: str):
         response = self.session.post(
-            f"{self.base}/api/trash/permanent-delete",
-            json={"id": item_id},
-            timeout=30,
+            f"{self.base}/api/trash/permanent-delete", json={"id": item_id}, timeout=30
         )
         response.raise_for_status()
 
     def empty_trash(self):
-        response = self.session.delete(
-            f"{self.base}/api/trash",
-            timeout=30,
-        )
+        response = self.session.delete(f"{self.base}/api/trash", timeout=30)
         response.raise_for_status()
 
     def open_file(self, rel_path: str):
@@ -492,31 +373,17 @@ class CloudProvider(StorageProvider):
 
     def _on_file_changed(self, filepath: str):
         if filepath == self._active_local_path:
-            QTimer.singleShot(
-                1500,
-                self._sync_back,
-            )
+            QTimer.singleShot(1500, self._sync_back)
 
     def _sync_back(self):
-        if (
-            not self._active_local_path
-            or not os.path.exists(self._active_local_path)
-        ):
+        if not self._active_local_path or not os.path.exists(self._active_local_path):
             return
 
         try:
             local_path = Path(self._active_local_path)
 
-            self.upload(
-                local_path,
-                self._active_remote_path,
-            )
+            self.upload(local_path, self._active_remote_path)
 
-            print(
-                f"Файл {local_path.name} "
-                "успешно сохранён в облако!"
-            )
+            print(f"Файл {local_path.name} успешно сохранён в облако!")
         except Exception as error:
-            print(
-                f"Ошибка синхронизации с облаком: {error}"
-            )
+            print(f"Ошибка синхронизации с облаком: {error}")

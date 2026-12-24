@@ -1,34 +1,17 @@
 import re
 
 from PySide6.QtCore import QSize
-from PySide6.QtWidgets import (
-    QWidget,
-    QStyle,
-    QStyleOptionViewItem,
-    QStyledItemDelegate,
-)
+from PySide6.QtWidgets import QWidget, QStyle, QStyleOptionViewItem, QStyledItemDelegate
 
 from .file_model import FileListModel
 
-
-FONT_SIZE_PATTERN = re.compile(
-    r"(font-size\s*:\s*)(\d+(?:\.\d+)?)(px|pt)",
-    re.IGNORECASE,
-)
+FONT_SIZE_PATTERN = re.compile(r"(font-size\s*:\s*)(\d+(?:\.\d+)?)(px|pt)", re.IGNORECASE)
 
 
 def apply_text_preferences(root: QWidget, config: dict):
-    scale = {
-        "small": 0.85,
-        "normal": 1.0,
-        "large": 1.25,
-    }.get(config.get("text_size"), 1.0)
+    scale = {"small": 0.85, "normal": 1.0, "large": 1.25}.get(config.get("text_size"), 1.0)
 
-    point_size = {
-        "small": 10,
-        "normal": 12,
-        "large": 15,
-    }.get(config.get("text_size"), 12)
+    point_size = {"small": 10, "normal": 12, "large": 15}.get(config.get("text_size"), 12)
 
     widgets = [root, *root.findChildren(QWidget)]
 
@@ -39,19 +22,10 @@ def apply_text_preferences(root: QWidget, config: dict):
         original_style = widget._preferences_original_style
 
         def replace_size(match):
-            value = max(
-                1,
-                round(float(match.group(2)) * scale),
-            )
-            return (
-                f"{match.group(1)}"
-                f"{value}{match.group(3)}"
-            )
+            value = max(1, round(float(match.group(2)) * scale))
+            return f"{match.group(1)}{value}{match.group(3)}"
 
-        updated_style = FONT_SIZE_PATTERN.sub(
-            replace_size,
-            original_style,
-        )
+        updated_style = FONT_SIZE_PATTERN.sub(replace_size, original_style)
 
         if widget.styleSheet() != updated_style:
             widget.setStyleSheet(updated_style)
@@ -88,14 +62,10 @@ class PreferenceFileDelegate(QStyledItemDelegate):
                 else QStyle.StandardPixmap.SP_FileIcon
             )
 
-            option.icon = view.style().standardIcon(
-                standard_icon
-            )
+            option.icon = view.style().standardIcon(standard_icon)
 
         if not option.icon.isNull():
-            option.features |= (
-                QStyleOptionViewItem.ViewItemFeature.HasDecoration
-            )
+            option.features |= QStyleOptionViewItem.ViewItemFeature.HasDecoration
 
     def sizeHint(self, option, index):
         result = super().sizeHint(option, index)
@@ -104,12 +74,6 @@ class PreferenceFileDelegate(QStyledItemDelegate):
         if view is None:
             return result
 
-        minimum_height = max(
-            view.iconSize().height(),
-            view.fontMetrics().height(),
-        ) + 12
+        minimum_height = max(view.iconSize().height(), view.fontMetrics().height()) + 12
 
-        return QSize(
-            result.width(),
-            max(result.height(), minimum_height),
-        )
+        return QSize(result.width(), max(result.height(), minimum_height))

@@ -1,10 +1,6 @@
 from pathlib import PurePosixPath
 
-from PySide6.QtCore import (
-    QAbstractListModel,
-    QModelIndex,
-    Qt,
-)
+from PySide6.QtCore import QAbstractListModel, QModelIndex, Qt
 
 from ..providers.base import FileEntry
 
@@ -14,10 +10,7 @@ class FileListModel(QAbstractListModel):
     IsDirRole = Qt.ItemDataRole.UserRole + 2
     EntryRole = Qt.ItemDataRole.UserRole + 3
 
-    def __init__(
-        self,
-        entries: list[FileEntry] | None = None,
-    ):
+    def __init__(self, entries: list[FileEntry] | None = None):
         super().__init__()
 
         self._entries = entries or []
@@ -29,20 +22,13 @@ class FileListModel(QAbstractListModel):
         self._entries = entries
         self.endResetModel()
 
-    def set_show_paths(
-        self,
-        enabled: bool,
-        show_providers: bool = False,
-    ):
+    def set_show_paths(self, enabled: bool, show_providers: bool = False):
         self.beginResetModel()
         self._show_paths = enabled
         self._show_providers = show_providers
         self.endResetModel()
 
-    def rowCount(
-        self,
-        parent=QModelIndex(),
-    ) -> int:
+    def rowCount(self, parent=QModelIndex()) -> int:
         if parent.isValid():
             return 0
 
@@ -60,11 +46,7 @@ class FileListModel(QAbstractListModel):
 
         return flags
 
-    def data(
-        self,
-        index: QModelIndex,
-        role=Qt.ItemDataRole.DisplayRole,
-    ):
+    def data(self, index: QModelIndex, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid():
             return None
 
@@ -85,9 +67,7 @@ class FileListModel(QAbstractListModel):
                     location = str(parent)
 
                 if self._show_providers:
-                    location = (
-                        f"[{entry.provider_id}] {location}"
-                    )
+                    location = f"[{entry.provider_id}] {location}"
 
                 text += f"  —  {location}"
 
